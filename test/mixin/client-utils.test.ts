@@ -6,6 +6,7 @@ import { MixinApi } from '../../src/client/mixin-client';
 import { NetworkClient } from '../../src/client/network';
 import { base64RawURLDecode } from '../../src/client/utils/base64';
 import { sha256Hash } from '../../src/client/utils/uniq';
+import { version } from '../../package.json';
 
 type Adapter = NonNullable<AxiosRequestConfig['adapter']>;
 
@@ -43,6 +44,14 @@ describe('client builders', () => {
 
       await client.request({ method: 'GET', url: '/network', headers: { 'User-Agent': 'request-agent/1.0' } });
       expect(adapter.mock.calls[1][0].headers.get('User-Agent')).toBe('request-agent/1.0');
+    });
+
+    it('sends mixin-node-sdk/<version> by default', async () => {
+      const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: true }, headers: {}, status: 200, statusText: 'OK' }));
+      const client = createClient({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof createClient>[0]['requestConfig'] });
+
+      await client.request({ method: 'GET', url: '/network' });
+      expect(adapter.mock.calls[0][0].headers.get('User-Agent')).toBe(`mixin-node-sdk/${version}`);
     });
   });
 

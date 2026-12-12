@@ -7,8 +7,12 @@ import type { Keystore } from './types/keystore';
 import type { RequestConfig } from './types/client';
 import { ResponseError } from './error';
 import { signAccessToken } from './utils/auth';
+import { version } from '../../package.json';
 
 const API_ORIGIN = 'https://api.mixin.one';
+const DEFAULT_USER_AGENT = `mixin-node-sdk/${version}`;
+// Browsers forbid scripts from setting User-Agent, so only send the default outside them.
+const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
 
 const validatePath = (uri: string) => {
   let pathEnd = uri.search(/[?#]/);
@@ -23,6 +27,7 @@ const validatePath = (uri: string) => {
 
 export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance {
   const timeout = config?.timeout ?? 3000;
+  const hasHeaderUserAgent = Object.keys(config?.headers ?? {}).some(key => key.toLowerCase() === 'user-agent');
   const retries = config?.retry ?? 5;
 
   const ins = axios.create({
@@ -30,6 +35,7 @@ export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance 
     timeout,
     ...config,
     headers: {
+      ...(!isBrowser && !hasHeaderUserAgent ? { 'User-Agent': DEFAULT_USER_AGENT } : {}),
       post: { 'Content-Type': 'application/json' },
       put: { 'Content-Type': 'application/json' },
       patch: { 'Content-Type': 'application/json' },
