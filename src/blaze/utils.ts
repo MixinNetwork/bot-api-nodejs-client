@@ -4,6 +4,7 @@ import { gzip, ungzip } from 'pako';
 import type Keystore from '../client/types/keystore';
 import type { MessageView, BlazeHandler, BlazeOptions, BlazeMessage } from './type';
 import { signAccessToken } from '../client/utils/auth';
+import { DEFAULT_USER_AGENT } from '../client/utils/user-agent';
 
 export function websocket(
   keystore: Keystore,
@@ -17,6 +18,7 @@ export function websocket(
   if (!jwtToken) throw new Error('A valid keystore is required for Blaze authorization');
   const headers = {
     Authorization: `Bearer ${jwtToken}`,
+    'User-Agent': option.userAgent ?? DEFAULT_USER_AGENT,
   };
   const ws = new WebSocket(url, 'Mixin-Blaze-1', {
     headers,

@@ -60,6 +60,8 @@ Use `SessionKeystore` for signing credentials: `app_id`, `session_private_key`, 
 
 2. Receive Mixin Messenger messages
 
+Blaze sends `mixin-node-sdk/<version>` as the WebSocket handshake User-Agent by default. Set `userAgent` in the Blaze options to override it on every connection, including reconnects.
+
 ```js
 const { BlazeKeystoreClient } = require('@mixin.dev/mixin-node-sdk/blaze');
 
@@ -71,6 +73,7 @@ const keystore = {
 };
 const config = {
   syncAck: true,
+  userAgent: 'my-app/1.0',
 };
 
 const client = BlazeKeystoreClient(keystore, config);

@@ -58,6 +58,8 @@ const client = MixinApi({ keystore, requestConfig: { userAgent: 'my-app/1.0' } }
 
 2. 使用 Mixin 的消息功能
 
+Blaze 在 WebSocket 握手时默认发送的 User-Agent 为 `mixin-node-sdk/<version>`。在 Blaze 配置中设置 `userAgent` 可覆盖默认值，自动重连时也会沿用该设置。
+
 ```js
 const { BlazeKeystoreClient } = require('@mixin.dev/mixin-node-sdk/blaze');
 
@@ -69,6 +71,7 @@ const keystore = {
 };
 const config = {
   syncAck: true,
+  userAgent: 'my-app/1.0',
 };
 
 const client = BlazeKeystoreClient(keystore, config);

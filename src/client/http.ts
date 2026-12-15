@@ -7,10 +7,9 @@ import type { Keystore } from './types/keystore';
 import type { RequestConfig } from './types/client';
 import { ResponseError } from './error';
 import { signAccessToken } from './utils/auth';
-import { version } from '../../package.json';
+import { DEFAULT_USER_AGENT } from './utils/user-agent';
 
 const API_ORIGIN = 'https://api.mixin.one';
-const DEFAULT_USER_AGENT = `mixin-node-sdk/${version}`;
 // Browsers forbid scripts from setting User-Agent, so only send the default outside them.
 const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
 

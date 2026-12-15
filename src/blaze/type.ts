@@ -37,6 +37,8 @@ export interface SystemConversationPayload {
 }
 
 export interface BlazeOptions {
+  /** User-Agent header for the WebSocket handshake. */
+  userAgent?: string;
   /** whether to sync ack */
   syncAck?: boolean;
 }
