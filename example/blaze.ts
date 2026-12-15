@@ -1,10 +1,9 @@
-const { MixinApi } = require('..');
+const { MixinApi, base64RawURLDecode } = require('..');
 const { BlazeKeystoreClient } = require('../dist/blaze');
 const keystore = require('../keystore.json'); // keystore from your bot
 
 const client = MixinApi({ keystore });
 const blaze = BlazeKeystoreClient(keystore, {
-  parse: true, // parse the message content by sdk
   syncAck: true, // automatically send read status after receiving message
 });
 
@@ -12,7 +11,8 @@ const handler = {
   // callback when bot receive message
   onMessage: async msg => {
     const user = await client.user.fetch(msg.user_id);
-    console.log(`${user.full_name} send you a ${msg.category} message: ${msg.data}`);
+    const content = base64RawURLDecode(msg.data_base64).toString();
+    console.log(`${user.full_name} send you a ${msg.category} message: ${content}`);
 
     // make your bot automatically reply
     const res = await client.message.sendText(msg.user_id, 'received');
@@ -27,7 +27,7 @@ const handler = {
   // msg.category === 'SYSTEM_ACCOUNT_SNAPSHOT'
   // RECOMMEND use /snapshots api to listen transfer
   onTransfer: async msg => {
-    const { data: transfer } = msg;
+    const transfer = JSON.parse(base64RawURLDecode(msg.data_base64).toString());
     const user = await client.user.fetch(transfer.counter_user_id);
     const asset = await client.asset.fetch(transfer.asset_id);
     console.log(`user ${user.full_name} transfer ${transfer.amount} ${asset.symbol} to you`);

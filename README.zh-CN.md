@@ -68,7 +68,6 @@ const keystore = {
   session_private_key: '',
 };
 const config = {
-  parse: true,
   syncAck: true,
 };
 

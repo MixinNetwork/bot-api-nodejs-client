@@ -10,7 +10,6 @@ export function websocket(
   url: string,
   handler: BlazeHandler,
   option: BlazeOptions = {
-    parse: false,
     syncAck: false,
   },
 ): WebSocket {
@@ -25,7 +24,7 @@ export function websocket(
   });
 
   ws.onmessage = async event => {
-    const msg = decodeMessage(event.data as Uint8Array, option);
+    const msg = decodeMessage(event.data as Uint8Array);
     if (!msg) return;
 
     if (msg.source === 'ACKNOWLEDGE_MESSAGE_RECEIPT' && handler.onAckReceipt) await handler.onAckReceipt(msg);
@@ -46,19 +45,9 @@ export function websocket(
   return ws;
 }
 
-export const decodeMessage = (data: Uint8Array, options: BlazeOptions): MessageView => {
+export const decodeMessage = (data: Uint8Array): MessageView => {
   const t = ungzip(data, { toText: true });
   const msgObj = JSON.parse(t);
-
-  if (options.parse && msgObj.data && msgObj.data.data) {
-    msgObj.data.data = Buffer.from(msgObj.data.data, 'base64').toString();
-
-    try {
-      msgObj.data.data = JSON.parse(msgObj.data.data);
-    } catch {
-      // ignore error
-    }
-  }
 
   return msgObj.data;
 };

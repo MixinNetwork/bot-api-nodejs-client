@@ -2,18 +2,6 @@ import { MessageCategory, MessageStatus } from '../client/types/message';
 
 export type MessageType = MessageView | TransferView | SystemConversationPayload;
 
-export interface TransferData {
-  type: 'transaction';
-  snapshot_id: string;
-  transaction_hash: string;
-  user_id: string;
-  opponent_id: string;
-  asset_id: string;
-  amount: string;
-  memo: string;
-  created_at: string;
-}
-
 export interface MessageView {
   type: 'message';
   representative_id: string;
@@ -23,7 +11,6 @@ export interface MessageView {
   session_id: string;
   message_id: string;
   category: MessageCategory;
-  data: string | TransferData;
   data_base64: string;
   status: MessageStatus;
   source: string;
@@ -50,8 +37,6 @@ export interface SystemConversationPayload {
 }
 
 export interface BlazeOptions {
-  /** whether to parse message */
-  parse?: boolean;
   /** whether to sync ack */
   syncAck?: boolean;
 }
