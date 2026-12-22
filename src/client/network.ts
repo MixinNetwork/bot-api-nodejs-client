@@ -2,6 +2,7 @@ import type { AxiosInstance } from 'axios';
 import type { AssetResponse } from './types/asset';
 import type { NetworkSnapshotRequest, NetworkInfoResponse, NetworkChainResponse, NetworkAssetResponse, NetworkPriceResponse, NetworkSnapshotResponse } from './types/network';
 import { buildClient } from './utils/client';
+import { encodePathSegment, uuidParam } from './utils/path';
 
 /**
  * Network methods require API authorization, including public information endpoints.
@@ -15,10 +16,10 @@ export const NetworkBaseClient = (axiosInstance: AxiosInstance) => ({
   chains: (): Promise<NetworkChainResponse[]> => axiosInstance.get<unknown, NetworkChainResponse[]>('/network/chains'),
 
   /** Get information of a chain */
-  fetchChain: (chainID: string): Promise<NetworkChainResponse> => axiosInstance.get<unknown, NetworkChainResponse>(`/network/chains/${chainID}`),
+  fetchChain: async (chainID: string): Promise<NetworkChainResponse> => axiosInstance.get<unknown, NetworkChainResponse>(`/network/chains/${uuidParam(chainID, 'chain')}`),
 
   /** Get public information of an asset */
-  fetchAsset: (assetID: string): Promise<NetworkAssetResponse> => axiosInstance.get<unknown, NetworkAssetResponse>(`/network/assets/${assetID}`),
+  fetchAsset: async (assetID: string): Promise<NetworkAssetResponse> => axiosInstance.get<unknown, NetworkAssetResponse>(`/network/assets/${uuidParam(assetID, 'asset')}`),
 
   /**
    * Get the list of the top 100 assets on the entire network
@@ -33,9 +34,9 @@ export const NetworkBaseClient = (axiosInstance: AxiosInstance) => ({
    * Search for popular assets by symbol or name
    * This API only returns assets with icons or prices.
    */
-  searchAssets: (keyword: string, kind = 'ALL'): Promise<AssetResponse[]> => {
+  searchAssets: async (keyword: string, kind = 'ALL'): Promise<AssetResponse[]> => {
     const params = { kind };
-    return axiosInstance.get<unknown, AssetResponse[]>(`/network/assets/search/${keyword}`, { params });
+    return axiosInstance.get<unknown, AssetResponse[]>(`/network/assets/search/${encodePathSegment(keyword)}`, { params });
   },
 
   /**
@@ -51,7 +52,8 @@ export const NetworkBaseClient = (axiosInstance: AxiosInstance) => ({
   },
 
   /** Get public information of specific snapshot by snapshot_id */
-  snapshot: (snapshotID: string): Promise<NetworkSnapshotResponse> => axiosInstance.get<unknown, NetworkSnapshotResponse>(`/network/snapshots/${snapshotID}`),
+  snapshot: async (snapshotID: string): Promise<NetworkSnapshotResponse> =>
+    axiosInstance.get<unknown, NetworkSnapshotResponse>(`/network/snapshots/${uuidParam(snapshotID, 'snapshot')}`),
 
   /** Get public information of snapshot records, which including transfers, deposits, withdrawals, etc */
   snapshots: (inputParams: NetworkSnapshotRequest): Promise<NetworkSnapshotResponse[]> => {

@@ -1,9 +1,9 @@
 import type { AxiosInstance } from 'axios';
-import { validate } from 'uuid';
 import type Keystore from './types/keystore';
 import type { ConversationRequest, ConversationResponse, ConversationAction, ParticipantRequest } from './types/conversation';
 import { uniqueConversationID } from './utils/uniq';
 import { buildClient } from './utils/client';
+import { uuidParam } from './utils/path';
 
 /**
  * Create and manage a conversation
@@ -17,8 +17,10 @@ import { buildClient } from './utils/client';
 export const ConversationKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => {
   const createConversation = (params: ConversationRequest): Promise<ConversationResponse> => axiosInstance.post<unknown, ConversationResponse>('/conversations', params);
 
-  const managerConversation = (conversationID: string, action: ConversationAction, participant: ParticipantRequest[]): Promise<ConversationResponse> =>
-    axiosInstance.post<unknown, ConversationResponse>(`/conversations/${conversationID}/participants/${action}`, participant);
+  const managerConversation = async (conversationID: string, action: ConversationAction, participant: ParticipantRequest[]): Promise<ConversationResponse> => {
+    if (action !== 'ADD' && action !== 'REMOVE' && action !== 'ROLE') throw new Error('invalid conversation action');
+    return axiosInstance.post<unknown, ConversationResponse>(`/conversations/${uuidParam(conversationID, 'conversation')}/participants/${action}`, participant);
+  };
 
   const createContactConversation = (userID: string): Promise<ConversationResponse> => {
     return createConversation({
@@ -28,12 +30,13 @@ export const ConversationKeystoreClient = (axiosInstance: AxiosInstance, keystor
     });
   };
 
-  const muteConversation = (conversationID: string, duration: number): Promise<ConversationResponse> =>
-    axiosInstance.post<unknown, ConversationResponse>(`/conversations/${conversationID}/mute`, { duration });
+  const muteConversation = async (conversationID: string, duration: number): Promise<ConversationResponse> =>
+    axiosInstance.post<unknown, ConversationResponse>(`/conversations/${uuidParam(conversationID, 'conversation')}/mute`, { duration });
 
   return {
     /** Get specific conversation information by conversationID */
-    fetch: (conversationID: string): Promise<ConversationResponse> => axiosInstance.get<unknown, ConversationResponse>(`/conversations/${conversationID}`),
+    fetch: async (conversationID: string): Promise<ConversationResponse> =>
+      axiosInstance.get<unknown, ConversationResponse>(`/conversations/${uuidParam(conversationID, 'conversation')}`),
 
     /**
      * Ensure the conversation is created
@@ -55,13 +58,11 @@ export const ConversationKeystoreClient = (axiosInstance: AxiosInstance, keystor
       }),
 
     /** Join a group by codeID */
-    joinGroup: async (codeID: string): Promise<ConversationResponse> => {
-      if (!validate(codeID)) throw new Error('invalid code id');
-      return axiosInstance.post<unknown, ConversationResponse>(`/conversations/${codeID}/join`);
-    },
+    joinGroup: async (codeID: string): Promise<ConversationResponse> => axiosInstance.post<unknown, ConversationResponse>(`/conversations/${uuidParam(codeID, 'code')}/join`),
 
     /** Exit a group */
-    exitGroup: (conversationID: string): Promise<ConversationResponse> => axiosInstance.post<unknown, ConversationResponse>(`/conversations/${conversationID}/exit`),
+    exitGroup: async (conversationID: string): Promise<ConversationResponse> =>
+      axiosInstance.post<unknown, ConversationResponse>(`/conversations/${uuidParam(conversationID, 'conversation')}/exit`),
 
     /** Add/remove other participants or add/remove admin in a group */
     updateParticipants: managerConversation,
@@ -99,11 +100,12 @@ export const ConversationKeystoreClient = (axiosInstance: AxiosInstance, keystor
       ),
 
     /** Reset invitation link and codeId */
-    resetGroupCode: (conversationID: string): Promise<ConversationResponse> => axiosInstance.post<unknown, ConversationResponse>(`/conversations/${conversationID}/rotate`),
+    resetGroupCode: async (conversationID: string): Promise<ConversationResponse> =>
+      axiosInstance.post<unknown, ConversationResponse>(`/conversations/${uuidParam(conversationID, 'conversation')}/rotate`),
 
     /** Update a group's title and announcement by conversationID */
-    updateGroupInfo: (conversationID: string, params: Pick<ConversationRequest, 'name' | 'announcement'>): Promise<ConversationResponse> =>
-      axiosInstance.post<unknown, ConversationResponse>(`/conversations/${conversationID}`, params),
+    updateGroupInfo: async (conversationID: string, params: Pick<ConversationRequest, 'name' | 'announcement'>): Promise<ConversationResponse> =>
+      axiosInstance.post<unknown, ConversationResponse>(`/conversations/${uuidParam(conversationID, 'conversation')}`, params),
 
     /** Mute contact for <duration> seconds */
     mute: (conversationID: string, duration: number) => muteConversation(conversationID, duration),
@@ -112,7 +114,8 @@ export const ConversationKeystoreClient = (axiosInstance: AxiosInstance, keystor
     unmute: (conversationID: string) => muteConversation(conversationID, 0),
 
     /** Set the disappearing message expiration duration for group */
-    disappearDuration: (conversationID: string, duration: number) => axiosInstance.post<unknown, ConversationResponse>(`/conversations/${conversationID}/disappear`, { duration }),
+    disappearDuration: async (conversationID: string, duration: number) =>
+      axiosInstance.post<unknown, ConversationResponse>(`/conversations/${uuidParam(conversationID, 'conversation')}/disappear`, { duration }),
   };
 };
 

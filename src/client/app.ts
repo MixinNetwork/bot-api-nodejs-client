@@ -13,6 +13,7 @@ import type {
 import { Keystore } from './types';
 import { buildClient } from './utils/client';
 import { getOwnershipTransferTipBody, signEd25519PIN, signTipBody } from './utils';
+import { uuidParam } from './utils/path';
 
 // TODO add app api for developer document
 /**
@@ -24,7 +25,7 @@ import { getOwnershipTransferTipBody, signEd25519PIN, signTipBody } from './util
  */
 export const AppKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => ({
   /** Get information of current user's a specific app */
-  fetch: (appID: string): Promise<AppResponse> => axiosInstance.get<unknown, AppResponse>(`/apps/${appID}`),
+  fetch: async (appID: string): Promise<AppResponse> => axiosInstance.get<unknown, AppResponse>(`/apps/${uuidParam(appID, 'app')}`),
 
   /**
    * Get app list of current user
@@ -39,51 +40,52 @@ export const AppKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keysto
   properties: (): Promise<AppPropertyResponse> => axiosInstance.get<unknown, AppPropertyResponse>(`/apps/property`),
 
   /** Get app billing */
-  billing: (appID: string): Promise<AppBillingResponse> => axiosInstance.get<unknown, AppBillingResponse>(`/safe/apps/${appID}/billing`),
+  billing: async (appID: string): Promise<AppBillingResponse> => axiosInstance.get<unknown, AppBillingResponse>(`/safe/apps/${uuidParam(appID, 'app')}/billing`),
 
   /** Get user's app share list */
-  favorites: (userID: string): Promise<AppResponse[]> => axiosInstance.get<unknown, AppResponse[]>(`/users/${userID}/apps/favorite`),
+  favorites: async (userID: string): Promise<AppResponse[]> => axiosInstance.get<unknown, AppResponse[]>(`/users/${uuidParam(userID, 'user')}/apps/favorite`),
 
   /** Developer can create up to 2 free apps, or pay for more unlimited apps */
   create: (params: AppRequest): Promise<AppResponse> => axiosInstance.post<unknown, AppResponse>(`/apps`, params),
 
   /** Update app setting */
-  update: (appID: string, params: AppRequest): Promise<AppResponse> => axiosInstance.post<unknown, AppResponse>(`/apps/${appID}`, params),
+  update: async (appID: string, params: AppRequest): Promise<AppResponse> => axiosInstance.post<unknown, AppResponse>(`/apps/${uuidParam(appID, 'app')}`, params),
 
   /** Get a new app secret */
-  updateSecret: (appID: string): Promise<AppSecretResponse> => axiosInstance.post<unknown, AppSecretResponse>(`/apps/${appID}/secret`),
+  updateSecret: async (appID: string): Promise<AppSecretResponse> => axiosInstance.post<unknown, AppSecretResponse>(`/apps/${uuidParam(appID, 'app')}/secret`),
 
   /**
    * Get a new app session
    * @param session_public_key: public key of ed25519 session keys
    */
-  updateSafeSession: (appID: string, data: AppSafeSessionRequest): Promise<AppSessionResponse> =>
-    axiosInstance.post<unknown, AppSessionResponse>(`/safe/apps/${appID}/session`, data),
+  updateSafeSession: async (appID: string, data: AppSafeSessionRequest): Promise<AppSessionResponse> =>
+    axiosInstance.post<unknown, AppSessionResponse>(`/safe/apps/${uuidParam(appID, 'app')}/session`, data),
 
   /**
    * Register app to safe, the spend private key would be the same as the tip private key
    * @param spend_public_key: hex public key of ed25519 tip/spend keys
    * @param signature_base64: signature of the SHA256Hash of the app_id using ed25519 tip/spend private key
    */
-  registerSafe: (appID: string, data: AppSafeRegistrationRequest): Promise<AppRegistrationResponse> =>
-    axiosInstance.post<unknown, AppRegistrationResponse>(`/safe/apps/${appID}/register`, data),
+  registerSafe: async (appID: string, data: AppSafeRegistrationRequest): Promise<AppRegistrationResponse> =>
+    axiosInstance.post<unknown, AppRegistrationResponse>(`/safe/apps/${uuidParam(appID, 'app')}/register`, data),
 
   /**
    * Add to your share list
    * User can have up to 3 favorite apps
    */
-  favorite: (appID: string): Promise<AppResponse[]> => axiosInstance.post<unknown, AppResponse[]>(`/apps/${appID}/favorite`),
+  favorite: async (appID: string): Promise<AppResponse[]> => axiosInstance.post<unknown, AppResponse[]>(`/apps/${uuidParam(appID, 'app')}/favorite`),
 
   /** Removing from your share list */
-  unfavorite: (appID: string): Promise<any> => axiosInstance.post<unknown, any>(`/apps/${appID}/unfavorite`),
+  unfavorite: async (appID: string): Promise<any> => axiosInstance.post<unknown, any>(`/apps/${uuidParam(appID, 'app')}/unfavorite`),
 
   // Migrate app to receiver id with the keystore of this app
   // pin is the spend private key of this app
-  migrate: (pin: string, receiverID: string) => {
+  migrate: async (pin: string, receiverID: string) => {
+    const appID = uuidParam(keystore.app_id, 'app');
     const msg = getOwnershipTransferTipBody(receiverID);
     const signedTipPin = signTipBody(pin, msg);
     const pin_base64 = signEd25519PIN(signedTipPin, keystore);
-    return axiosInstance.post<unknown, AppResponse>(`/apps/${keystore.app_id}/transfer`, {
+    return axiosInstance.post<unknown, AppResponse>(`/apps/${appID}/transfer`, {
       pin_base64,
       user_id: receiverID,
     });

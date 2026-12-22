@@ -1,10 +1,10 @@
 import type { AxiosInstance } from 'axios';
-import { validate } from 'uuid';
 import type Keystore from './types/keystore';
 import type { MultisigAction, MultisigInitAction, MultisigRequest, MultisigUtxoResponse, MultisigRequestResponse, SafeMultisigsResponse, TransactionRequest } from './types';
 import { signEd25519PIN } from './utils/pin';
 import { hashMembers } from './utils/uniq';
 import { buildClient } from './utils/client';
+import { uuidParam } from './utils/path';
 
 /**
  * Users can use those APIs to manage their multisig outputs
@@ -16,7 +16,7 @@ import { buildClient } from './utils/client';
  */
 export const MultisigKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => {
   const initMultisig = async (pin: string, requestID: string, action: MultisigAction): Promise<MultisigRequestResponse> => {
-    if (!validate(requestID)) throw new Error('invalid request id');
+    uuidParam(requestID, 'request');
     const encrypted = signEd25519PIN(pin, keystore);
     return axiosInstance.post<unknown, MultisigRequestResponse>(`/multisigs/requests/${requestID}/${action}`, { pin: encrypted });
   };
@@ -49,11 +49,13 @@ export const MultisigKeystoreClient = (axiosInstance: AxiosInstance, keystore: K
 
     createSafeMultisigs: (params: TransactionRequest[]): Promise<SafeMultisigsResponse[]> => axiosInstance.post<unknown, SafeMultisigsResponse[]>('/safe/multisigs', params),
 
-    fetchSafeMultisigs: (id: string): Promise<SafeMultisigsResponse> => axiosInstance.get<unknown, SafeMultisigsResponse>(`/safe/multisigs/${id}`),
+    fetchSafeMultisigs: async (id: string): Promise<SafeMultisigsResponse> => axiosInstance.get<unknown, SafeMultisigsResponse>(`/safe/multisigs/${uuidParam(id, 'request')}`),
 
-    signSafeMultisigs: (id: string, raw: string): Promise<SafeMultisigsResponse> => axiosInstance.post<unknown, SafeMultisigsResponse>(`/safe/multisigs/${id}/sign`, { raw }),
+    signSafeMultisigs: async (id: string, raw: string): Promise<SafeMultisigsResponse> =>
+      axiosInstance.post<unknown, SafeMultisigsResponse>(`/safe/multisigs/${uuidParam(id, 'request')}/sign`, { raw }),
 
-    unlockSafeMultisigs: (id: string): Promise<SafeMultisigsResponse> => axiosInstance.post<unknown, SafeMultisigsResponse>(`/safe/multisigs/${id}/unlock`),
+    unlockSafeMultisigs: async (id: string): Promise<SafeMultisigsResponse> =>
+      axiosInstance.post<unknown, SafeMultisigsResponse>(`/safe/multisigs/${uuidParam(id, 'request')}/unlock`),
   };
 };
 

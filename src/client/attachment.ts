@@ -2,6 +2,7 @@ import axios from 'axios';
 import type { AxiosInstance } from 'axios';
 import type { AttachmentResponse } from './types/attachment';
 import { buildClient } from './utils/client';
+import { uuidParam } from './utils/path';
 
 export const AttachmentKeystoreClient = (axiosInstance: AxiosInstance) => {
   const createAttachment = (): Promise<AttachmentResponse> => axiosInstance.post<unknown, AttachmentResponse>(`/attachments`);
@@ -20,7 +21,7 @@ export const AttachmentKeystoreClient = (axiosInstance: AxiosInstance) => {
 
   return {
     /** Get a specific attachment by attachmentID */
-    fetch: (attachmentID: string): Promise<AttachmentResponse> => axiosInstance.get<unknown, AttachmentResponse>(`/attachments/${attachmentID}`),
+    fetch: async (attachmentID: string): Promise<AttachmentResponse> => axiosInstance.get<unknown, AttachmentResponse>(`/attachments/${uuidParam(attachmentID, 'attachment')}`),
 
     /** Create a new attachment before upload it */
     create: createAttachment,

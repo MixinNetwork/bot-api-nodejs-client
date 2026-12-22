@@ -1,5 +1,6 @@
 import type { AxiosInstance } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
+import { AppKeystoreClient } from '../../src/client/app';
 import { CircleKeystoreClient } from '../../src/client/circle';
 import { CollectibleKeystoreClient } from '../../src/client/collectible';
 import { ConversationKeystoreClient } from '../../src/client/conversation';
@@ -7,6 +8,8 @@ import { MultisigKeystoreClient } from '../../src/client/multisig';
 import keystore from '../keystore';
 
 describe('API clients', () => {
+  const id = '67a87828-18f5-46a1-b6cc-c72a97a77c43';
+
   it.each([
     '',
     'not-a-uuid',
@@ -21,15 +24,31 @@ describe('API clients', () => {
     undefined,
     null,
     123,
-  ])('rejects an invalid group invitation code before sending: %s', async codeID => {
+  ])('rejects invalid route IDs before calling Axios: %s', async value => {
     const post = vi.fn().mockResolvedValue({});
-    const client = ConversationKeystoreClient({ post } as unknown as AxiosInstance, keystore);
+    const axios = { post } as unknown as AxiosInstance;
+    const conversation = ConversationKeystoreClient(axios, keystore);
+    const app = AppKeystoreClient(axios, keystore);
+    const invalidID = value as string;
 
-    await expect(client.joinGroup(codeID as string)).rejects.toThrow('invalid code id');
+    await expect(conversation.joinGroup(invalidID)).rejects.toThrow('invalid code id');
+    await expect(conversation.addParticipants(invalidID, [id])).rejects.toThrow('invalid conversation id');
+    await expect(conversation.removeParticipants(invalidID, [id])).rejects.toThrow('invalid conversation id');
+    await expect(app.favorite(invalidID)).rejects.toThrow('invalid app id');
+    await expect(app.unfavorite(invalidID)).rejects.toThrow('invalid app id');
+    await expect(app.updateSecret(invalidID)).rejects.toThrow('invalid app id');
     expect(post).not.toHaveBeenCalled();
   });
 
-  it.each(['67a87828-18f5-46a1-b6cc-c72a97a77c43', '67A87828-18F5-46A1-B6CC-C72A97A77C43'])('joins a group with a valid invitation code: %s', async codeID => {
+  it('checks the participant action at runtime', async () => {
+    const post = vi.fn();
+    const client = ConversationKeystoreClient({ post } as unknown as AxiosInstance, keystore);
+
+    await expect(client.updateParticipants(id, 'unknown' as never, [])).rejects.toThrow('invalid conversation action');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each([id, id.toUpperCase()])('joins a group with a valid invitation code: %s', async codeID => {
     const conversation = { conversation_id: 'conversation-id' };
     const post = vi.fn().mockResolvedValue(conversation);
     const client = ConversationKeystoreClient({ post } as unknown as AxiosInstance, keystore);
@@ -39,15 +58,15 @@ describe('API clients', () => {
   });
 
   it.each([
-    ['addUser', '/users/user-id/circles', 'ADD'],
-    ['removeUser', '/users/user-id/circles', 'REMOVE'],
-    ['addConversation', '/conversations/user-id/circles', 'ADD'],
-    ['removeConversation', '/conversations/user-id/circles', 'REMOVE'],
+    ['addUser', `/users/${id}/circles`, 'ADD'],
+    ['removeUser', `/users/${id}/circles`, 'REMOVE'],
+    ['addConversation', `/conversations/${id}/circles`, 'ADD'],
+    ['removeConversation', `/conversations/${id}/circles`, 'REMOVE'],
   ] as const)('sends the documented circle payload from %s', async (method, path, action) => {
     const post = vi.fn().mockResolvedValue([]);
     const client = CircleKeystoreClient({ post } as unknown as AxiosInstance);
 
-    await client[method]('user-id', 'circle-id');
+    await client[method](id, 'circle-id');
 
     expect(post).toHaveBeenCalledWith(path, { circle_id: 'circle-id', action });
   });

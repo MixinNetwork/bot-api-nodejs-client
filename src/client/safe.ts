@@ -16,6 +16,7 @@ import type {
 } from './types';
 import { buildClient, signEd25519PIN, signSafeRegistration, transferInscription, type SafeTransferInscriptionRequest } from './utils';
 import { UtxoKeystoreClient } from './utxo';
+import { hashParam, uuidParam } from './utils/path';
 
 export const SafeKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => ({
   /** If you want to register safe user, you need to upgrade TIP PIN first. */
@@ -29,11 +30,12 @@ export const SafeKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keyst
 
   assets: (): Promise<SafeAsset[]> => axiosInstance.get<unknown, SafeAsset[]>('/safe/assets'),
 
-  fetchAsset: (id: string): Promise<SafeAsset> => axiosInstance.get<unknown, SafeAsset>(`/safe/assets/${id}`),
+  fetchAsset: async (id: string): Promise<SafeAsset> => axiosInstance.get<unknown, SafeAsset>(`/safe/assets/${uuidParam(id, 'asset')}`),
 
   fetchAssets: (assetIds: string[]): Promise<SafeAsset[]> => axiosInstance.post<unknown, SafeAsset[]>(`/safe/assets/fetch`, assetIds),
 
-  fetchFee: (asset: string, destination: string) => axiosInstance.get<unknown, SafeWithdrawalFee[]>(`/safe/assets/${asset}/fees`, { params: { destination } }),
+  fetchFee: async (asset: string, destination: string) =>
+    axiosInstance.get<unknown, SafeWithdrawalFee[]>(`/safe/assets/${uuidParam(asset, 'asset')}/fees`, { params: { destination } }),
 
   depositEntries: (data: SafeDepositEntriesRequest) => axiosInstance.post<unknown, SafeDepositEntryResponse[]>(`/safe/deposit/entries`, data),
 
@@ -51,14 +53,16 @@ export const SafeKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keyst
       params: data,
     }),
 
-  fetchSafeSnapshot: (id: string): Promise<SafeSnapshot> => axiosInstance.get<unknown, SafeSnapshot>(`/safe/snapshots/${id}`),
+  fetchSafeSnapshot: async (id: string): Promise<SafeSnapshot> => axiosInstance.get<unknown, SafeSnapshot>(`/safe/snapshots/${uuidParam(id, 'snapshot')}`),
 
-  fetchInscriptionCollection: (collectionHash: string): Promise<SafeCollection> => axiosInstance.get<unknown, SafeCollection>(`/safe/inscriptions/collections/${collectionHash}`),
+  fetchInscriptionCollection: async (collectionHash: string): Promise<SafeCollection> =>
+    axiosInstance.get<unknown, SafeCollection>(`/safe/inscriptions/collections/${hashParam(collectionHash)}`),
 
-  fetchInscriptionItem: (inscriptionHash: string): Promise<SafeCollectible> => axiosInstance.get<unknown, SafeCollectible>(`/safe/inscriptions/items/${inscriptionHash}`),
+  fetchInscriptionItem: async (inscriptionHash: string): Promise<SafeCollectible> =>
+    axiosInstance.get<unknown, SafeCollectible>(`/safe/inscriptions/items/${hashParam(inscriptionHash)}`),
 
-  fetchInscriptionItems: (collectionHash: string, offset?: number): Promise<SafeCollectible[]> =>
-    axiosInstance.get<unknown, SafeCollectible[]>(`/safe/inscriptions/collections/${collectionHash}/items`, {
+  fetchInscriptionItems: async (collectionHash: string, offset?: number): Promise<SafeCollectible[]> =>
+    axiosInstance.get<unknown, SafeCollectible[]>(`/safe/inscriptions/collections/${hashParam(collectionHash)}/items`, {
       params: offset && offset > 0 ? { offset } : undefined,
     }),
 

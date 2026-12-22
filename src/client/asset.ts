@@ -2,6 +2,7 @@ import type { AxiosInstance } from 'axios';
 import type { AssetResponse } from './types/asset';
 import type { SnapshotResponse } from './types/snapshot';
 import { buildClient } from './utils/client';
+import { uuidParam } from './utils/path';
 
 /**
  * Get personal information about asset.
@@ -12,13 +13,13 @@ import { buildClient } from './utils/client';
  */
 export const AssetKeystoreClient = (axiosInstance: AxiosInstance) => ({
   /** Get the specified asset of current user, the ASSETS:READ permission is required */
-  fetch: (assetID: string): Promise<AssetResponse> => axiosInstance.get<unknown, AssetResponse>(`/assets/${assetID}`),
+  fetch: async (assetID: string): Promise<AssetResponse> => axiosInstance.get<unknown, AssetResponse>(`/assets/${uuidParam(assetID, 'asset')}`),
 
   /** Get the asset list of current user */
   fetchList: (): Promise<AssetResponse[]> => axiosInstance.get<unknown, AssetResponse[]>('/assets'),
 
   /** Get specific asset's snapshots of current user */
-  snapshots: (assetID: string): Promise<SnapshotResponse[]> => axiosInstance.get<unknown, SnapshotResponse[]>(`/assets/${assetID}/snapshots`),
+  snapshots: async (assetID: string): Promise<SnapshotResponse[]> => axiosInstance.get<unknown, SnapshotResponse[]>(`/assets/${uuidParam(assetID, 'asset')}/snapshots`),
 });
 
 export const AssetClient = buildClient(AssetKeystoreClient);

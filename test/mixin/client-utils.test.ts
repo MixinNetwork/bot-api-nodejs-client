@@ -91,8 +91,8 @@ describe('client builders', () => {
       await client.network.chains();
       await client.network.topAssets();
       await client.external.exchangeRates();
-      await client.code.fetch('code-id');
-      await client.safe.fetchInscriptionItem('hash');
+      await client.code.fetch(keystore.app_id);
+      await client.safe.fetchInscriptionItem('ab'.repeat(32));
       await client.oauth.getToken({ client_id: keystore.app_id, code: 'code', client_secret: 'secret' });
       await client.request({ method: 'POST', url: '/custom', data: { value: 1 } });
 
@@ -164,6 +164,22 @@ describe('client builders', () => {
       expect(adapter).not.toHaveBeenCalled();
     },
   );
+
+  it('rejects malformed identifiers before signing or sending', async () => {
+    const adapter = vi.fn();
+    const client = MixinApi({ keystore: {} as Keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
+    const invalidID = `${keystore.app_id}/extra`;
+
+    await expect(client.app.favorite(invalidID)).rejects.toThrow('invalid app id');
+    await expect(client.conversation.setAdmin(invalidID, [])).rejects.toThrow('invalid conversation id');
+    await expect(client.circle.delete(invalidID)).rejects.toThrow('invalid circle id');
+    await expect(client.address.delete('', invalidID)).rejects.toThrow('invalid address id');
+    await expect(client.address.fetchListOfChain(`${keystore.app_id}&extra=1`)).rejects.toThrow('invalid chain id');
+    await expect(client.multisig.signSafeMultisigs(invalidID, '')).rejects.toThrow('invalid request id');
+    await expect(client.multisig.unlockSafeMultisigs(invalidID)).rejects.toThrow('invalid request id');
+    await expect(client.safe.fetchInscriptionItems('ab'.repeat(32) + '?')).rejects.toThrow('invalid hash');
+    expect(adapter).not.toHaveBeenCalled();
+  });
 
   it('preserves ordinary user and asset searches', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: true }, headers: {}, status: 200, statusText: 'OK' }));

@@ -5,6 +5,7 @@ import type { TransferRequest } from './types/transfer';
 import type { GhostInputRequest, RawTransactionRequest, GhostKeysResponse } from './types/transaction';
 import { signEd25519PIN } from './utils/pin';
 import { buildClient } from './utils/client';
+import { uuidParam } from './utils/path';
 
 /**
  * Methods to transfer asset, withdraw and obtain transfer information
@@ -14,10 +15,10 @@ import { buildClient } from './utils/client';
  */
 export const TransferKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => ({
   /** Get transfer information by traceID */
-  fetch: (traceID: string): Promise<SnapshotResponse> => axiosInstance.get<unknown, SnapshotResponse>(`/transfers/trace/${traceID}`),
+  fetch: async (traceID: string): Promise<SnapshotResponse> => axiosInstance.get<unknown, SnapshotResponse>(`/transfers/trace/${uuidParam(traceID, 'trace')}`),
 
   /** Get specific snapshot of current user */
-  snapshot: (snapshotID: string): Promise<SnapshotResponse> => axiosInstance.get<unknown, SnapshotResponse>(`/snapshots/${snapshotID}`),
+  snapshot: async (snapshotID: string): Promise<SnapshotResponse> => axiosInstance.get<unknown, SnapshotResponse>(`/snapshots/${uuidParam(snapshotID, 'snapshot')}`),
 
   /** Get the snapshots of current user */
   snapshots: (params: SnapshotRequest): Promise<SnapshotResponse[]> => axiosInstance.get<unknown, SnapshotResponse[]>(`/snapshots`, { params }),

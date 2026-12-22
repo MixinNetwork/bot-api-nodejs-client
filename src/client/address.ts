@@ -3,6 +3,7 @@ import type Keystore from './types/keystore';
 import type { AddressResponse, AddressRequest } from './types/address';
 import { getCreateAddressTipBody, getRemoveAddressTipBody, signEd25519PIN, signTipBody } from './utils/pin';
 import { buildClient } from './utils/client';
+import { uuidParam } from './utils/path';
 
 /**
  * All tokens withdrawal needs an address
@@ -13,13 +14,14 @@ import { buildClient } from './utils/client';
  */
 export const AddressKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => ({
   /** Get an address by addressID */
-  fetch: (addressID: string): Promise<AddressResponse> => axiosInstance.get<unknown, AddressResponse>(`/addresses/${addressID}`),
+  fetch: async (addressID: string): Promise<AddressResponse> => axiosInstance.get<unknown, AddressResponse>(`/addresses/${uuidParam(addressID, 'address')}`),
 
   /** @deprecated Use fetchListOfChain() instead */
   /** Get a list of withdrawal addresses for the given asset */
-  fetchList: (assetID: string): Promise<AddressResponse[]> => axiosInstance.get<unknown, AddressResponse[]>(`/assets/${assetID}/addresses`),
+  fetchList: async (assetID: string): Promise<AddressResponse[]> => axiosInstance.get<unknown, AddressResponse[]>(`/assets/${uuidParam(assetID, 'asset')}/addresses`),
 
-  fetchListOfChain: (chainID: string): Promise<AddressResponse[]> => axiosInstance.get<unknown, AddressResponse[]>(`/safe/addresses?chain=${chainID}`),
+  fetchListOfChain: async (chainID: string): Promise<AddressResponse[]> =>
+    axiosInstance.get<unknown, AddressResponse[]>('/safe/addresses', { params: { chain: uuidParam(chainID, 'chain') } }),
 
   /** Create a new withdrawal address */
   create: (pin: string, params: AddressRequest): Promise<AddressResponse> => {
@@ -30,7 +32,8 @@ export const AddressKeystoreClient = (axiosInstance: AxiosInstance, keystore: Ke
   },
 
   /** Delete a specified address by addressID */
-  delete: (pin: string, addressID: string): Promise<any> => {
+  delete: async (pin: string, addressID: string): Promise<any> => {
+    uuidParam(addressID, 'address');
     const msg = getRemoveAddressTipBody(addressID);
     const signedTipPin = signTipBody(pin, msg);
     const encrypted = signEd25519PIN(signedTipPin, keystore);

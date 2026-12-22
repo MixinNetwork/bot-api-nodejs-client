@@ -14,6 +14,7 @@ import type {
 } from './types';
 import { blake3Hash, buildClient, deriveGhostPublicKey, getPublicFromMainnetAddress, getTotalBalanceFromOutputs, hashMembers, integerToBytes, uniqueConversationID } from './utils';
 import { edwards25519 as ed, newKeyFromSeed } from './utils/ed25519';
+import { uuidParam } from './utils/path';
 
 export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
   outputs: (params: OutputsRequest): Promise<UtxoOutput[]> =>
@@ -48,7 +49,8 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
 
   fetchSafeOutputs: (params: OutputFetchRequest): Promise<UtxoOutput[]> => axiosInstance.post<unknown, UtxoOutput[]>('/safe/outputs/fetch', params),
 
-  fetchTransaction: (transactionId: string): Promise<SequencerTransactionRequest> => axiosInstance.get<unknown, SequencerTransactionRequest>(`/safe/transactions/${transactionId}`),
+  fetchTransaction: async (transactionId: string): Promise<SequencerTransactionRequest> =>
+    axiosInstance.get<unknown, SequencerTransactionRequest>(`/safe/transactions/${uuidParam(transactionId, 'transaction')}`),
 
   verifyTransaction: (params: TransactionRequest[]): Promise<SequencerTransactionRequest[]> =>
     axiosInstance.post<unknown, SequencerTransactionRequest[]>('/safe/transaction/requests', params),

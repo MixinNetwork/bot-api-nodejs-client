@@ -2,6 +2,7 @@ import type { AxiosInstance } from 'axios';
 import type { AuthenticationUserResponse, UserResponse, PreferenceRequest, RelationshipRequest, RelationshipAddRequest, LogRequest, LogResponse } from './types/user';
 import type { AtLeastOne } from '../types';
 import { buildClient } from './utils/client';
+import { encodePathSegment, uuidParam } from './utils/path';
 
 /** Methods to obtain or edit users' profile and relationships */
 export const UserKeystoreClient = (axiosInstance: AxiosInstance) => ({
@@ -18,10 +19,10 @@ export const UserKeystoreClient = (axiosInstance: AxiosInstance) => ({
   rotateCode: () => axiosInstance.get<unknown, AuthenticationUserResponse>('/me/code'),
 
   /** Search users by keyword */
-  search: (identityNumberOrPhone: string) => axiosInstance.get<unknown, UserResponse>(`/search/${identityNumberOrPhone}`),
+  search: async (identityNumberOrPhone: string) => axiosInstance.get<unknown, UserResponse>(`/search/${encodePathSegment(identityNumberOrPhone)}`),
 
   /** Get user information by userID */
-  fetch: (id: string) => axiosInstance.get<unknown, UserResponse>(`/users/${id}`),
+  fetch: async (id: string) => axiosInstance.get<unknown, UserResponse>(`/users/${uuidParam(id, 'user')}`),
 
   /**
    * Get users' information by userIDs in bulk

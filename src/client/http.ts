@@ -7,22 +7,12 @@ import type { Keystore } from './types/keystore';
 import type { RequestConfig } from './types/client';
 import { ResponseError } from './error';
 import { signAccessToken } from './utils/auth';
+import { validatePath } from './utils/path';
 import { DEFAULT_USER_AGENT } from './utils/user-agent';
 
 const API_ORIGIN = 'https://api.mixin.one';
 // Browsers forbid scripts from setting User-Agent, so only send the default outside them.
 const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
-
-const validatePath = (uri: string) => {
-  let pathEnd = uri.search(/[?#]/);
-  if (pathEnd === -1) {
-    pathEnd = uri.length;
-    // WHATWG URL parsing trims trailing C0 controls and ASCII spaces.
-    while (pathEnd > 0 && uri.charCodeAt(pathEnd - 1) <= 0x20) pathEnd -= 1;
-  }
-  const path = uri.slice(0, pathEnd).replace(/[\t\n\r]/g, '');
-  if (/(?:^|[/\\])(?:\.|%2e){1,2}(?:[/\\]|$)/i.test(path)) throw new Error('Invalid API path: dot segments are not allowed');
-};
 
 export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance {
   const timeout = config?.timeout ?? 3000;

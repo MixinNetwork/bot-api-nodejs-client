@@ -21,6 +21,9 @@ describe('Authorization header on API client requests', () => {
   it.each([
     { name: 'network.chains', call: (c: Client) => c.network.chains(), uri: '/network/chains' },
     { name: 'network.fetchChain', call: (c: Client) => c.network.fetchChain(chainID), uri: `/network/chains/${chainID}` },
+    { name: 'address.fetchListOfChain', call: (c: Client) => c.address.fetchListOfChain(chainID), uri: `/safe/addresses?chain=${chainID}` },
+    { name: 'user.search', call: (c: Client) => c.user.search('+123 456'), uri: '/search/%2B123%20456' },
+    { name: 'network.searchAssets', call: (c: Client) => c.network.searchAssets('a/b?#%'), uri: '/network/assets/search/a%2Fb%3F%23%25?kind=ALL' },
     {
       name: 'safe.fetchSafeSnapshots',
       call: (c: Client) => c.safe.fetchSafeSnapshots({ asset: chainID, limit: 10 }),
@@ -45,6 +48,22 @@ describe('Authorization header on API client requests', () => {
       sig: sha256Hash(Buffer.from(`GET${uri}`)).toString('hex'),
     });
     expect(claims.exp - claims.iat).toBe(300);
+  });
+
+  it('signs the requested app and participant actions with the original UUIDs', async () => {
+    const { client, adapter } = createClient();
+    const id = keystore.app_id.toUpperCase();
+    const memberID = '67a87828-18f5-46a1-b6cc-c72a97a77c43';
+    await client.app.favorite(id);
+    await client.conversation.addParticipants(id, [memberID]);
+
+    const paths = [`/apps/${id}/favorite`, `/conversations/${id}/participants/ADD`];
+    expect(adapter.mock.calls.map(([config]) => config.url)).toEqual(paths);
+    for (const [config] of adapter.mock.calls) {
+      const token = config.headers.get('Authorization') as string;
+      const claims = JSON.parse(base64RawURLDecode(token.split('.')[1]).toString());
+      expect(claims.sig).toBe(sha256Hash(Buffer.from(`POST${config.url}${config.data ?? ''}`)).toString('hex'));
+    }
   });
 
   it('signs every request independently', async () => {

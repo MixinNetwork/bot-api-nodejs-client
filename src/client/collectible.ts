@@ -1,5 +1,4 @@
 import type { AxiosInstance } from 'axios';
-import { validate } from 'uuid';
 import type Keystore from './types/keystore';
 import type { MultisigInitAction } from './types/multisig';
 import type {
@@ -11,6 +10,7 @@ import type {
   CollectibleTransactionResponse,
 } from './types/collectible';
 import { hashMembers, signEd25519PIN, buildClient } from './utils';
+import { uuidParam } from './utils/path';
 
 export const MintMinimumCost = '0.001';
 
@@ -36,7 +36,7 @@ export const GroupThreshold = 5;
  */
 export const CollectibleKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => {
   const manageRequest = async (pin: string, requestID: string, action: CollectibleRequestAction): Promise<CollectibleTransactionResponse> => {
-    if (!validate(requestID)) throw new Error('invalid request id');
+    uuidParam(requestID, 'request');
     const encrypted = signEd25519PIN(pin, keystore);
     return axiosInstance.post<unknown, CollectibleTransactionResponse>(`/collectibles/requests/${requestID}/${action}`, { pin: encrypted });
   };
@@ -46,10 +46,11 @@ export const CollectibleKeystoreClient = (axiosInstance: AxiosInstance, keystore
 
   return {
     /** Get the information of the collectible */
-    fetch: (tokenID: string): Promise<CollectibleResponse> => axiosInstance.get<unknown, CollectibleResponse>(`/collectibles/tokens/${tokenID}`),
+    fetch: async (tokenID: string): Promise<CollectibleResponse> => axiosInstance.get<unknown, CollectibleResponse>(`/collectibles/tokens/${uuidParam(tokenID, 'token')}`),
 
     /** Get the information of the collectible collection */
-    fetchCollection: (collectionID: string): Promise<CollectionResponse> => axiosInstance.get<unknown, CollectionResponse>(`/collectibles/collections/${collectionID}`),
+    fetchCollection: async (collectionID: string): Promise<CollectionResponse> =>
+      axiosInstance.get<unknown, CollectionResponse>(`/collectibles/collections/${uuidParam(collectionID, 'collection')}`),
 
     /** Get collectibles outputs */
     outputs: (params: CollectibleOutputsRequest): Promise<CollectibleOutputsResponse[]> => {
