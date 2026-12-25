@@ -8,11 +8,18 @@ export const MainAddressPrefix = 'XIN';
 export const MixAddressPrefix = 'MIX';
 export const MixAddressVersion = 2;
 
+// Base58 max encoded lengths: ceil(68 * log58(256)) = 93, ceil((3 + 64 * 64 + 4) * log58(256)) = 5604
+const MainAddressMaxEncodedLength = 93;
+const MixAddressMaxEncodedLength = 5604;
+
 export const getPublicFromMainnetAddress = (address: string) => {
   try {
     if (!address.startsWith(MainAddressPrefix)) return undefined;
 
-    const data = bs58.decode(address.slice(3));
+    const encoded = address.slice(3);
+    if (encoded.length < 68 || encoded.length > MainAddressMaxEncodedLength) return undefined;
+
+    const data = bs58.decode(encoded);
     if (data.length !== 68) return undefined;
 
     const payload = data.subarray(0, data.length - 4);
@@ -46,8 +53,11 @@ export const parseMixAddress = (address: string): MixAddress | undefined => {
   try {
     if (!address.startsWith(MixAddressPrefix)) return undefined;
 
-    const data = bs58.decode(address.slice(3));
-    if (data.length < 3 + 16 + 4) {
+    const encoded = address.slice(3);
+    if (encoded.length < 3 + 16 + 4 || encoded.length > MixAddressMaxEncodedLength) return undefined;
+
+    const data = bs58.decode(encoded);
+    if (data.length < 3 + 16 + 4 || data.length > 3 + 64 * 64 + 4) {
       return undefined;
     }
 
@@ -60,7 +70,7 @@ export const parseMixAddress = (address: string): MixAddress | undefined => {
     const threshold = data.at(1);
     const total = data.at(2);
     if (version !== 2) return undefined;
-    if (!threshold || !total || threshold === 0 || threshold > total || total > 64) return undefined;
+    if (!threshold || !total || total > 64) return undefined;
 
     const memberData = payload.subarray(3);
     const members: string[] = [];
@@ -97,11 +107,13 @@ export const parseMixAddress = (address: string): MixAddress | undefined => {
 };
 
 export const getMixAddressBuffer = (ma: MixAddress) => {
-  const members = ma.uuidMembers.length ? ma.uuidMembers : ma.xinMembers;
-  if (members.length > 255) {
+  const isUUID = ma.uuidMembers.length > 0;
+  const members = isUUID ? ma.uuidMembers : ma.xinMembers;
+  if (members.length === 0 || members.length > 255) {
     throw new Error(`invalid members length: ${members.length}`);
   }
-  if (!Number.isInteger(ma.threshold) || ma.threshold < 1 || ma.threshold > members.length) {
+  const maxThreshold = isUUID ? members.length : 255;
+  if (!Number.isInteger(ma.threshold) || ma.threshold < 1 || ma.threshold > maxThreshold) {
     throw new Error(`invalid threshold: ${ma.threshold}`);
   }
 

@@ -3,8 +3,8 @@ import type { MixinInvoice } from '../../src/client/types/invoice';
 import { signAccessToken } from '../../src/client/utils/auth';
 import { base64RawURLEncode, base64RawURLDecode } from '../../src/client/utils/base64';
 import { hashMembers, uniqueConversationID } from '../../src/client/utils/uniq';
-import { buildMixAddress, getMainnetAddressFromSeed, parseMixAddress } from '../../src/client/utils/address';
-import { buildMixinOneSafePaymentUri } from '../../src/client/utils/safe';
+import { buildMixAddress, getMainnetAddressFromSeed, getMixAddressStringFromBuffer, getPublicFromMainnetAddress, parseMixAddress } from '../../src/client/utils/address';
+import { buildMixinOneSafePaymentUri, buildSafeTransactionRecipient, getRecipientForStorage } from '../../src/client/utils/safe';
 import { attachInvoiceEntry, getInvoiceString, MixinInvoiceVersion, newMixinInvoice, parseMixinInvoice } from '../../src/client/utils/invoice';
 import keystore from '../keystore';
 
@@ -115,10 +115,35 @@ describe('Tests for utils', () => {
     expect(ma!.threshold).toBe(2);
   });
 
-  test.each([-1, 0, 1.5, NaN, Infinity, 3])('rejects an invalid MIX address threshold: %s', threshold => {
+  test.each([-1, 0, 1.5, NaN, Infinity, 3])('rejects an invalid UUID MIX address threshold: %s', threshold => {
     const members = ['67a87828-18f5-46a1-b6cc-c72a97a77c43', '965e5c6e-434c-3fa9-b780-c50f43cd955c'];
 
     expect(() => buildMixAddress({ version: 2, uuidMembers: members, xinMembers: [], threshold })).toThrow('invalid threshold');
+  });
+
+  test('supports 64-of-1 mainnet storage MIX addresses matching Go SDK and rejects invalid mainnet thresholds', () => {
+    const storageRecipient = getRecipientForStorage(Buffer.alloc(1));
+    expect('mixAddress' in storageRecipient).toBe(true);
+    if (!('mixAddress' in storageRecipient)) return;
+    const storageMixAddress = buildMixAddress(storageRecipient.mixAddress);
+    expect(storageMixAddress).toBe('MIXSK6TsZiYZ8uUxjggvf5CmfYmny8qf831CrXaGEZ2KwkwWguJn1Y21Nh1Rw1sN5GFnFW1R2Qc3p6KtAbqpEGXq4MMSTZET3YP');
+
+    const parsedStorage = parseMixAddress(storageMixAddress);
+    expect(parsedStorage).toEqual(storageRecipient.mixAddress);
+
+    const go64Of1 = parseMixAddress('MIXSK624cFT3CXbbjYxU17CeYWCwj6CZgkp2VsfiRsDMXw4MzpfYKPKKYwLmfDby2z85MLAbSWZbAB1dfPetCxUf7vwwJnToaG8');
+    expect(go64Of1).not.toBeUndefined();
+    expect(go64Of1!.version).toBe(2);
+    expect(go64Of1!.threshold).toBe(64);
+    expect(go64Of1!.xinMembers).toHaveLength(1);
+
+    const zeroThresholdMix = getMixAddressStringFromBuffer(Buffer.concat([Buffer.from([2, 0, 1]), Buffer.alloc(16)]));
+    expect(parseMixAddress(zeroThresholdMix)).toBeUndefined();
+
+    const xinMember = getMainnetAddressFromSeed(Buffer.alloc(64).fill(1));
+    for (const threshold of [-1, 0, 1.5, NaN, Infinity, 256]) {
+      expect(() => buildMixAddress({ version: 2, uuidMembers: [], xinMembers: [xinMember], threshold })).toThrow('invalid threshold');
+    }
   });
 
   test('rejects fractional thresholds in payment URIs', () => {
@@ -248,5 +273,26 @@ describe('Tests for utils', () => {
   test('tests for mainnet address', () => {
     const addr = getMainnetAddressFromSeed(Buffer.alloc(64).fill(1));
     expect(addr).toEqual('XINSwYaJPnKiwBWqXm4i3e3My9GKguReMRyB1sRSexeHcQ7V66RWsicAiR2dokcQ5kiJsfY5QbEjTcqRQRCxkEyENBaz4AeB');
+    expect(getPublicFromMainnetAddress(addr)?.byteLength).toBe(64);
+  });
+
+  test('accepts max-size 64-member mainnet MIX address and rejects oversized addresses before base58 decode', () => {
+    const xinMember = getMainnetAddressFromSeed(Buffer.alloc(64).fill(1));
+    const maxMembers = Array.from({ length: 64 }, () => xinMember);
+    const maxMixAddress = buildMixAddress({ version: 2, uuidMembers: [], xinMembers: maxMembers, threshold: 64 });
+    const parsed = parseMixAddress(maxMixAddress);
+    expect(parsed).not.toBeUndefined();
+    expect(parsed!.xinMembers).toHaveLength(64);
+    expect(parsed!.threshold).toBe(64);
+
+    const oversizedXin = `XIN${'z'.repeat(100000)}`;
+    const oversizedMix = `MIX${'z'.repeat(100000)}`;
+    const start = performance.now();
+    expect(getPublicFromMainnetAddress(oversizedXin)).toBeUndefined();
+    expect(parseMixAddress(oversizedMix)).toBeUndefined();
+    expect(() => buildMixinOneSafePaymentUri({ mainnetAddress: oversizedXin })).toThrow('fail to get payment destination address');
+    expect(() => buildMixinOneSafePaymentUri({ mixAddress: oversizedMix })).toThrow('fail to get payment destination address');
+    expect(() => buildSafeTransactionRecipient([oversizedXin], 1, '1')).toThrow('empty members to build safe transaction recipient');
+    expect(performance.now() - start).toBeLessThan(100);
   });
 });
