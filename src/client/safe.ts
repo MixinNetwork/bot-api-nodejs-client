@@ -16,7 +16,7 @@ import type {
 } from './types';
 import { buildClient, signEd25519PIN, signSafeRegistration, transferInscription, type SafeTransferInscriptionRequest } from './utils';
 import { UtxoKeystoreClient } from './utxo';
-import { hashParam, uuidParam } from './utils/path';
+import { hashParam, uuidOrHashParam, uuidParam } from './utils/path';
 
 export const SafeKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => ({
   /** If you want to register safe user, you need to upgrade TIP PIN first. */
@@ -30,12 +30,12 @@ export const SafeKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keyst
 
   assets: (): Promise<SafeAsset[]> => axiosInstance.get<unknown, SafeAsset[]>('/safe/assets'),
 
-  fetchAsset: async (id: string): Promise<SafeAsset> => axiosInstance.get<unknown, SafeAsset>(`/safe/assets/${uuidParam(id, 'asset')}`),
+  fetchAsset: async (id: string): Promise<SafeAsset> => axiosInstance.get<unknown, SafeAsset>(`/safe/assets/${uuidOrHashParam(id, 'asset')}`),
 
   fetchAssets: (assetIds: string[]): Promise<SafeAsset[]> => axiosInstance.post<unknown, SafeAsset[]>(`/safe/assets/fetch`, assetIds),
 
   fetchFee: async (asset: string, destination: string) =>
-    axiosInstance.get<unknown, SafeWithdrawalFee[]>(`/safe/assets/${uuidParam(asset, 'asset')}/fees`, { params: { destination } }),
+    axiosInstance.get<unknown, SafeWithdrawalFee[]>(`/safe/assets/${uuidOrHashParam(asset, 'asset')}/fees`, { params: { destination } }),
 
   depositEntries: (data: SafeDepositEntriesRequest) => axiosInstance.post<unknown, SafeDepositEntryResponse[]>(`/safe/deposit/entries`, data),
 

@@ -177,8 +177,47 @@ describe('client builders', () => {
     await expect(client.address.fetchListOfChain(`${keystore.app_id}&extra=1`)).rejects.toThrow('invalid chain id');
     await expect(client.multisig.signSafeMultisigs(invalidID, '')).rejects.toThrow('invalid request id');
     await expect(client.multisig.unlockSafeMultisigs(invalidID)).rejects.toThrow('invalid request id');
+    await expect(client.multisig.fetchSafeMultisigs(`${'ab'.repeat(32)}?`)).rejects.toThrow('invalid request id');
+    await expect(client.utxo.fetchTransaction(`${'ab'.repeat(32)}/extra`)).rejects.toThrow('invalid transaction id');
+    await expect(client.safe.fetchAsset(`${'ab'.repeat(31)}`)).rejects.toThrow('invalid asset id');
+    await expect(client.safe.fetchFee(`${'ab'.repeat(32)}#`, 'dest')).rejects.toThrow('invalid asset id');
+    await expect(client.network.fetchAsset('not-an-asset-id')).rejects.toThrow('invalid asset id');
     await expect(client.safe.fetchInscriptionItems('ab'.repeat(32) + '?')).rejects.toThrow('invalid hash');
     expect(adapter).not.toHaveBeenCalled();
+  });
+
+  it('accepts both UUID and 64-char hex hashes on dual-format routes', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: true }, headers: {}, status: 200, statusText: 'OK' }));
+    const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
+    const id = keystore.app_id;
+    const hash = 'a99c2e0e2b1da4d648755ef19bd95139acbbe6564cfb06dec7cd34931ca72cdc';
+
+    for (const param of [id, hash]) {
+      await client.multisig.fetchSafeMultisigs(param);
+      await client.multisig.signSafeMultisigs(param, 'raw');
+      await client.multisig.unlockSafeMultisigs(param);
+      await client.utxo.fetchTransaction(param);
+      await client.safe.fetchAsset(param);
+      await client.safe.fetchFee(param, 'dest');
+      await client.network.fetchAsset(param);
+    }
+
+    expect(adapter.mock.calls.map(([config]) => config.url)).toEqual([
+      `/safe/multisigs/${id}`,
+      `/safe/multisigs/${id}/sign`,
+      `/safe/multisigs/${id}/unlock`,
+      `/safe/transactions/${id}`,
+      `/safe/assets/${id}`,
+      `/safe/assets/${id}/fees`,
+      `/network/assets/${id}`,
+      `/safe/multisigs/${hash}`,
+      `/safe/multisigs/${hash}/sign`,
+      `/safe/multisigs/${hash}/unlock`,
+      `/safe/transactions/${hash}`,
+      `/safe/assets/${hash}`,
+      `/safe/assets/${hash}/fees`,
+      `/network/assets/${hash}`,
+    ]);
   });
 
   it('preserves ordinary user and asset searches', async () => {

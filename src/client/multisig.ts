@@ -4,7 +4,7 @@ import type { MultisigAction, MultisigInitAction, MultisigRequest, MultisigUtxoR
 import { signEd25519PIN } from './utils/pin';
 import { hashMembers } from './utils/uniq';
 import { buildClient } from './utils/client';
-import { uuidParam } from './utils/path';
+import { uuidOrHashParam, uuidParam } from './utils/path';
 
 /**
  * Users can use those APIs to manage their multisig outputs
@@ -49,13 +49,14 @@ export const MultisigKeystoreClient = (axiosInstance: AxiosInstance, keystore: K
 
     createSafeMultisigs: (params: TransactionRequest[]): Promise<SafeMultisigsResponse[]> => axiosInstance.post<unknown, SafeMultisigsResponse[]>('/safe/multisigs', params),
 
-    fetchSafeMultisigs: async (id: string): Promise<SafeMultisigsResponse> => axiosInstance.get<unknown, SafeMultisigsResponse>(`/safe/multisigs/${uuidParam(id, 'request')}`),
+    fetchSafeMultisigs: async (id: string): Promise<SafeMultisigsResponse> =>
+      axiosInstance.get<unknown, SafeMultisigsResponse>(`/safe/multisigs/${uuidOrHashParam(id, 'request')}`),
 
     signSafeMultisigs: async (id: string, raw: string): Promise<SafeMultisigsResponse> =>
-      axiosInstance.post<unknown, SafeMultisigsResponse>(`/safe/multisigs/${uuidParam(id, 'request')}/sign`, { raw }),
+      axiosInstance.post<unknown, SafeMultisigsResponse>(`/safe/multisigs/${uuidOrHashParam(id, 'request')}/sign`, { raw }),
 
     unlockSafeMultisigs: async (id: string): Promise<SafeMultisigsResponse> =>
-      axiosInstance.post<unknown, SafeMultisigsResponse>(`/safe/multisigs/${uuidParam(id, 'request')}/unlock`),
+      axiosInstance.post<unknown, SafeMultisigsResponse>(`/safe/multisigs/${uuidOrHashParam(id, 'request')}/unlock`),
   };
 };
 

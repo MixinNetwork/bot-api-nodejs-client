@@ -2,7 +2,7 @@ import type { AxiosInstance } from 'axios';
 import type { AssetResponse } from './types/asset';
 import type { NetworkSnapshotRequest, NetworkInfoResponse, NetworkChainResponse, NetworkAssetResponse, NetworkPriceResponse, NetworkSnapshotResponse } from './types/network';
 import { buildClient } from './utils/client';
-import { encodePathSegment, uuidParam } from './utils/path';
+import { encodePathSegment, uuidOrHashParam, uuidParam } from './utils/path';
 
 /**
  * Network methods require API authorization, including public information endpoints.
@@ -19,7 +19,7 @@ export const NetworkBaseClient = (axiosInstance: AxiosInstance) => ({
   fetchChain: async (chainID: string): Promise<NetworkChainResponse> => axiosInstance.get<unknown, NetworkChainResponse>(`/network/chains/${uuidParam(chainID, 'chain')}`),
 
   /** Get public information of an asset */
-  fetchAsset: async (assetID: string): Promise<NetworkAssetResponse> => axiosInstance.get<unknown, NetworkAssetResponse>(`/network/assets/${uuidParam(assetID, 'asset')}`),
+  fetchAsset: async (assetID: string): Promise<NetworkAssetResponse> => axiosInstance.get<unknown, NetworkAssetResponse>(`/network/assets/${uuidOrHashParam(assetID, 'asset')}`),
 
   /**
    * Get the list of the top 100 assets on the entire network

@@ -1,13 +1,20 @@
 import { validate } from 'uuid';
 
+const HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
+
 export const uuidParam = (value: string, name: string) => {
   if (!validate(value)) throw new Error(`invalid ${name} id`);
   return value;
 };
 
 export const hashParam = (value: string) => {
-  if (typeof value !== 'string' || !/^[0-9a-fA-F]{64}$/.test(value)) throw new Error('invalid hash');
+  if (typeof value !== 'string' || !HASH_PATTERN.test(value)) throw new Error('invalid hash');
   return value;
+};
+
+export const uuidOrHashParam = (value: string, name: string) => {
+  if (validate(value) || (typeof value === 'string' && HASH_PATTERN.test(value))) return value;
+  throw new Error(`invalid ${name} id`);
 };
 
 export const validatePath = (uri: string) => {
