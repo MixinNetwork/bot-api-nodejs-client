@@ -1,9 +1,11 @@
 import BigNumber from 'bignumber.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { Input } from '../../src/client/types';
+import { parseInteger } from '../../src/client/utils/amount';
 import { bytesToInterger, Decoder } from '../../src/client/utils/decoder';
 import { bigNumberToBytes, Encoder, integerToBytes, putUvarInt } from '../../src/client/utils/encoder';
 import { buildMultiSigsTransaction, encodeScript, getTotalBalanceFromOutputs } from '../../src/client/utils/multisigs';
+import { decodeSafeTransaction, encodeSafeTransaction } from '../../src/client/utils/safe';
 
 describe('transaction codec', () => {
   it('accepts a numeric deposit amount and decodes it as a string', () => {
@@ -255,7 +257,11 @@ describe('transaction codec', () => {
 
   it('rejects fractional big integers without changing valid encodings', () => {
     expect(() => bigNumberToBytes(BigNumber('1.5'))).toThrow('invalid integer');
-    expect(bigNumberToBytes(BigNumber(0)).toString('hex')).toBe('00');
+    expect(bigNumberToBytes(BigNumber(0)).toString('hex')).toBe('');
+    const enc = new Encoder(Buffer.alloc(0));
+    enc.writeInteger(BigNumber(0));
+    expect(enc.hex()).toBe('0000');
+    expect(new Decoder(enc.buffer()).readBigInteger().toFixed()).toBe('0');
     expect(bigNumberToBytes(BigNumber('9007199254740993')).toString('hex')).toBe('20000000000001');
   });
 
@@ -264,13 +270,132 @@ describe('transaction codec', () => {
     const mod = vi.spyOn(BigNumber.prototype, 'mod').mockImplementation(() => {
       throw new Error('non-finite value reached byte conversion');
     });
+    const toFixed = vi.spyOn(BigNumber.prototype, 'toFixed').mockImplementation(() => {
+      throw new Error('non-finite value reached byte conversion');
+    });
     try {
       expect(() => bigNumberToBytes(BigNumber(amount))).toThrow('invalid integer');
       expect(() => new Encoder(Buffer.alloc(0)).encodeOutput({ amount, keys: [] })).toThrow('invalid integer');
       expect(mod).not.toHaveBeenCalled();
+      expect(toFixed).not.toHaveBeenCalled();
     } finally {
       mod.mockRestore();
+      toFixed.mockRestore();
     }
+  });
+
+  it.each([
+    '1e10001',
+    '1e-10001',
+    '0e10001',
+    '0e-10001',
+    '1e160000',
+    '1e1000000',
+    '1e2147483647',
+    `0.${'0'.repeat(10001)}1`,
+    `1${'0'.repeat(160000)}`,
+    '1_000e10001',
+    `0x${'f'.repeat(10000)}`,
+  ])('rejects excessive or non-decimal amount %s before byte conversion across output, deposit, and mint paths', amount => {
+    const toFixed = vi.spyOn(BigNumber.prototype, 'toFixed').mockImplementation(() => {
+      throw new Error('oversized amount reached byte conversion');
+    });
+    try {
+      expect(() => new Encoder(Buffer.alloc(0)).encodeOutput({ amount, keys: [] })).toThrow('invalid integer');
+      expect(() =>
+        new Encoder(Buffer.alloc(0)).encodeInput({
+          hash: '11'.repeat(32),
+          index: 0,
+          deposit: { chain: '22'.repeat(32), asset: 'a', transaction: 't', index: 0n, amount },
+        }),
+      ).toThrow('invalid integer');
+      expect(() =>
+        new Encoder(Buffer.alloc(0)).encodeInput({
+          hash: '33'.repeat(32),
+          index: 0,
+          mint: { group: 'g', batch: 0n, amount },
+        }),
+      ).toThrow('invalid integer');
+      expect(toFixed).not.toHaveBeenCalled();
+    } finally {
+      toFixed.mockRestore();
+    }
+  });
+
+  it('rejects oversized BigNumber values before conversion in bigNumberToBytes and writeInteger', () => {
+    const toFixed = vi.spyOn(BigNumber.prototype, 'toFixed').mockImplementation(() => {
+      throw new Error('oversized integer reached byte conversion');
+    });
+    try {
+      for (const value of [BigNumber('1e157825'), BigNumber('1e1000000')]) {
+        expect(() => bigNumberToBytes(value)).toThrow('maximum encoded size');
+        expect(() => new Encoder(Buffer.alloc(0)).writeInteger(value)).toThrow('maximum encoded size');
+      }
+      expect(toFixed).not.toHaveBeenCalled();
+    } finally {
+      toFixed.mockRestore();
+    }
+  });
+
+  it('round-trips scientific notation amounts within the decode exponent limit and enforces the 0xffff-byte maximum', () => {
+    const enc = new Encoder(Buffer.alloc(0));
+    enc.encodeOutput({ type: 0, amount: '1e10000', keys: [], mask: '00'.repeat(32), script: '' });
+    const decoded = new Decoder(enc.buffer()).decodeOutput();
+    expect(decoded.amount).toBe(`1${'0'.repeat(10000)}`);
+
+    const maxBytes = Buffer.alloc(0xffff, 0xff);
+    const maxBigInt = BigInt(`0x${maxBytes.toString('hex')}`);
+    const maxDecimal = maxBigInt.toString(10);
+    const maxAmount = `${maxDecimal.slice(0, -8)}.${maxDecimal.slice(-8)}`;
+
+    const maxEnc = new Encoder(Buffer.alloc(0));
+    maxEnc.encodeOutput({ type: 0, amount: maxAmount, keys: [], mask: '00'.repeat(32), script: '' });
+    expect(new Decoder(maxEnc.buffer()).decodeOutput().amount).toBe(maxAmount);
+
+    const overflowDecimal = (maxBigInt + 1n).toString(10);
+    const overflowAmount = `${overflowDecimal.slice(0, -8)}.${overflowDecimal.slice(-8)}`;
+    expect(() => new Encoder(Buffer.alloc(0)).encodeOutput({ type: 0, amount: overflowAmount, keys: [] })).toThrow('maximum encoded size');
+    expect(() => bigNumberToBytes(BigNumber(overflowDecimal))).toThrow('maximum encoded size');
+  });
+
+  it('matches Go mixin/common fixed-width integer and amount wire vectors', () => {
+    const enc = new Encoder(Buffer.alloc(0));
+    enc.writeUint16(12);
+    enc.writeUint32(64);
+    enc.writeUint64(66667777n);
+    enc.writeInt(129);
+    expect(enc.hex()).toBe('000c000000400000000003f945010081');
+
+    const dec = new Decoder(enc.buffer());
+    expect(dec.readInt()).toBe(12);
+    expect(dec.readUint32()).toBe(64);
+    expect(dec.readUInt64()).toBe(66667777n);
+    expect(dec.readInt()).toBe(129);
+
+    const amountEnc = new Encoder(Buffer.alloc(0));
+    amountEnc.writeInteger(parseInteger('3.14159'));
+    expect(amountEnc.hex()).toBe('000412b9af98');
+  });
+
+  it('round-trips Go mixin/common v5 transaction raw hex vectors', () => {
+    const withdrawalTxRaw =
+      '777700052dc0ab2919c77daea5cfc0b37a2beea02142e8fdc4f60409fd40b256bb13ea290007eff98bbf1fd4632380b3f81bec40b54ceaa5d10e181b2c9e141da28b3d13c5460001000000000000a348712f7881be7a7bec9935d46578fd612a96e1cd0ac0f83520e2c0db0e98e2000100000000000030ad61194c5c3c19c0397d3ae98fb25ea4ead720fd49a86f2ab7b6db888ea61b00010000000000005981c0b5df48c066b4b3858ea949990c82cc27e030127d9eda70ff57fe9d9feb0001000000000000ad2fccec444b26794a13fb52f71348308de20f72a6dc4544195cef79f60910660001000000000000c817d2cac077b5ab21af4166f7451d9678a836db3f709b2903a971bf763b7f890001000000000000a4df50c83ed97db449ec856d660f4b0ef1f888bf2824800cf1bcf71418b32e580001000000000000000200a100060417bce6c8000000000000000000000000000000000000000000000000000000000000000000000000007777006b344b45397734746e65417472324257736d6877693645624231436257716779424248326f4367397677676e39346e5a5a4d6379694c7655347a596b6277703277754e4a595651556b77795a46664e3846726238345178556770673174656e574c61647834554552583270480000000000053be744043b00012f4d6a6fd5720be42930533d2efd2f5659f6179ea0e677edad599ef1dc6293b8ae2ebb91eac8ceb937f92c7dd5ffdb577b6506c6fbe0f2c7baf35d399dbc7bab0003fffe01000000000000001581a154c4107e519774e8784192b35a93ef68fff6ee0000';
+    const withdrawalTx = decodeSafeTransaction(withdrawalTxRaw);
+    expect(withdrawalTx.inputs).toHaveLength(7);
+    expect(withdrawalTx.outputs).toHaveLength(2);
+    expect(withdrawalTx.outputs[0].withdrawal).toEqual({
+      address: '4KE9w4tneAtr2BWsmhwi6EbB1CbWqgyBBH2oCg9vwgn94nZZMcyiLvU4zYkbwp2wuNJYVQUkwyZFfN8Frb84QxUgpg1tenWLadx4UERX2pH',
+      tag: '',
+    });
+    expect(encodeSafeTransaction(withdrawalTx, withdrawalTx.signatureMap)).toBe(withdrawalTxRaw);
+
+    const extraTxRaw =
+      '77770005a99c2e0e2b1da4d648755ef19bd95139acbbe6564cfb06dec7cd34931ca72cdc0001c19d51beba90c20ff538a32ab262ce6e32e59f03b5bfe6d8e6fe2b2544ba43b60000000000000000000100a40005e8d4a510000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040cf0926f381bb17668ef4b4eab6243d4b437ae6d2372623b74f41a5597277495556515cbc346d8b639386c1e22239d032bb6f09f8b6f2ea5a3a19b41fe0bdd1de0000';
+    const extraTx = decodeSafeTransaction(extraTxRaw);
+    expect(Buffer.from(extraTx.extra).toString('hex')).toBe(
+      'cf0926f381bb17668ef4b4eab6243d4b437ae6d2372623b74f41a5597277495556515cbc346d8b639386c1e22239d032bb6f09f8b6f2ea5a3a19b41fe0bdd1de',
+    );
+    expect(encodeSafeTransaction(extraTx, extraTx.signatureMap)).toBe(extraTxRaw);
   });
 
   it('keeps legacy integer decoding exact within the safe range', () => {

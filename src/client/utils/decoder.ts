@@ -16,7 +16,7 @@ export const bytesToInterger = (b: Buffer) => {
   return x;
 };
 
-const bytesToBigNumber = (b: Buffer) => BigNumber(b.length ? b.toString('hex') : '0', 16);
+const bytesToBigNumber = (b: Buffer) => BigNumber(b.length ? BigInt(`0x${b.toString('hex')}`).toString(10) : '0');
 
 export class Decoder {
   buf: Buffer;

@@ -1,9 +1,7 @@
 import { parse } from 'uuid';
 import BigNumber from 'bignumber.js';
 import type { Aggregated, Input, Output } from '../types';
-import { parseUnits } from './amount';
-
-const MaximumEncodingInt = 0xffff;
+import { MaximumEncodedIntegerExponent, MaximumEncodingInt, parseInteger } from './amount';
 
 const AggregatedSignaturePrefix = 0xff01;
 
@@ -24,13 +22,15 @@ export const integerToBytes = (x: number) => {
 
 export const bigNumberToBytes = (x: BigNumber) => {
   if (!x.isInteger() || x.isLessThan(0)) throw new Error(`invalid integer ${x}`);
-  const bytes = [];
-  let i = x;
-  do {
-    bytes.unshift(i.mod(256).toNumber());
-    i = i.dividedToIntegerBy(256);
-  } while (!i.isZero());
-  return Buffer.from(bytes);
+  if (x.isZero()) return Buffer.alloc(0);
+  if (x.e === null || x.e > MaximumEncodedIntegerExponent) {
+    throw new Error(`integer exceeds maximum encoded size ${MaximumEncodingInt}`);
+  }
+  const hex = BigInt(x.toFixed(0)).toString(16);
+  if (Math.ceil(hex.length / 2) > MaximumEncodingInt) {
+    throw new Error(`integer exceeds maximum encoded size ${MaximumEncodingInt}`);
+  }
+  return Buffer.from(hex.length % 2 === 0 ? hex : `0${hex}`, 'hex');
 };
 
 export const putUvarInt = (x: number) => {
@@ -115,6 +115,10 @@ export class Encoder {
     this.write(b);
   }
 
+  writeAmount(amount: BigNumber.Value) {
+    this.writeInteger(parseInteger(amount));
+  }
+
   // TODO convert array like to array
   writeUUID(id: string) {
     const uuid: any = parse(id);
@@ -148,7 +152,7 @@ export class Encoder {
       this.write(tx);
 
       this.writeUint64(d.index);
-      this.writeInteger(parseUnits(d.amount, 8));
+      this.writeAmount(d.amount);
     }
     const m = i.mint;
     if (typeof m === 'undefined') {
@@ -160,7 +164,7 @@ export class Encoder {
       this.write(Buffer.from(group));
 
       this.writeUint64(m.batch);
-      this.writeInteger(parseUnits(m.amount, 8));
+      this.writeAmount(m.amount);
     }
   }
 
@@ -169,7 +173,7 @@ export class Encoder {
     const type = o.type ?? 0;
     if (!Number.isInteger(type) || type < 0 || type > 255) throw new Error(`invalid output type ${o.type}`);
     this.write(Buffer.from([0x00, type]));
-    this.writeInteger(parseUnits(o.amount, 8));
+    this.writeAmount(o.amount);
 
     this.writeInt(o.keys.length);
     o.keys.forEach(k => {

@@ -5,6 +5,7 @@ import { getMixAddressBuffer, getMixAddressStringFromBuffer, parseMixAddress } f
 import { newHash } from './uniq';
 import { base64RawURLDecode, base64RawURLEncode } from './base64';
 import { Decoder } from './decoder';
+import { formatUnits, IntegerPrecision, parseInteger } from './amount';
 import { ExtraSizeGeneralLimit, ExtraSizeStorageCapacity, estimateStorageCost, ReferencesCountLimit } from './safe';
 import { XINAssetID } from '../../constant';
 
@@ -130,7 +131,16 @@ export const getInvoiceBuffer = (invoice: MixinInvoice) => {
   invoice.entries.forEach(entry => {
     enc.writeUUID(entry.trace_id);
     enc.writeUUID(entry.asset_id);
-    const amount = BigNumber(entry.amount).toFixed(8, BigNumber.ROUND_FLOOR);
+    let parsedAmount: BigNumber;
+    try {
+      parsedAmount = parseInteger(entry.amount);
+    } catch {
+      throw new Error(`invalid amount of entry: ${entry.amount}`);
+    }
+    if (parsedAmount.e !== null && parsedAmount.e > 126) {
+      throw new Error(`invalid amount of entry: ${entry.amount}`);
+    }
+    const amount = formatUnits(parsedAmount, IntegerPrecision).toFixed(IntegerPrecision);
     if (amount.length > 128) {
       throw new Error(`invalid amount of entry: ${amount}`);
     }

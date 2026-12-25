@@ -1,6 +1,6 @@
 import BigNumber from 'bignumber.js';
 import { afterEach, describe, expect, it } from 'vitest';
-import { formatUnits, parseUnits } from '../../src/client/utils/amount';
+import { formatUnits, IntegerPrecision, MaximumEncodingInt, parseInteger, parseUnits } from '../../src/client/utils/amount';
 import { Decoder } from '../../src/client/utils/decoder';
 import { Encoder } from '../../src/client/utils/encoder';
 
@@ -41,5 +41,76 @@ describe('amount conversion', () => {
   it.each([-1, 1.5, NaN, Infinity])('rejects an invalid unit: %s', unit => {
     expect(() => formatUnits('1', unit)).toThrow('invalid unit');
     expect(() => parseUnits('1', unit)).toThrow('invalid unit');
+  });
+
+  describe('parseInteger', () => {
+    it.each([
+      { input: '10000', expected: '10000.00000000' },
+      { input: '8273', expected: '8273.00000000' },
+      { input: '1.234567899', expected: '1.23456789' },
+      { input: '0.000000001', expected: '0.00000000' },
+      { input: '10.000000001', expected: '10.00000000' },
+      { input: '0.00000001', expected: '0.00000001' },
+      { input: '10.00000001', expected: '10.00000001' },
+      { input: '0.1', expected: '0.10000000' },
+      { input: '0.00000192', expected: '0.00000192' },
+      { input: '0.003790547948714634', expected: '0.00379054' },
+      { input: '3.14159', expected: '3.14159000' },
+      { input: '1.23456789e2', expected: '123.45678900' },
+      { input: '+12.3E-1', expected: '1.23000000' },
+      { input: '1.234567899e-3', expected: '0.00123456' },
+      { input: '123456789e-16', expected: '0.00000001' },
+      { input: '123456789e-17', expected: '0.00000000' },
+      { input: '1e-10000', expected: '0.00000000' },
+      { input: '1e10000', expected: `1${'0'.repeat(10000)}.00000000` },
+      { input: '0e-10000', expected: '0.00000000' },
+      { input: '0e10000', expected: '0.00000000' },
+      { input: '-0', expected: '0.00000000' },
+      { input: 1.25, expected: '1.25000000' },
+    ])('parses valid amount $input to $expected', ({ input, expected }) => {
+      const value = parseInteger(input);
+      expect(formatUnits(value, IntegerPrecision).toFixed(IntegerPrecision)).toBe(expected);
+    });
+
+    it.each([
+      '',
+      'invalid',
+      'not-a-number',
+      '-1',
+      '-0.00000001',
+      'NaN',
+      'Infinity',
+      '-Infinity',
+      '1einvalid',
+      '1e-10001',
+      '1e10001',
+      '0e-10001',
+      '0e10001',
+      '1.23456789e-9995',
+      '1e-2147483648',
+      '0e-2147483648',
+      '0e2147483647',
+      '1e2147483639',
+      '1e2147483647',
+      '1e160000',
+      '1_000e10001',
+      '0x10',
+      `1${'0'.repeat(160000)}`,
+    ])('rejects invalid or out-of-range amount: %s', input => {
+      expect(() => parseInteger(input)).toThrow();
+    });
+
+    it('enforces the MaximumEncodingInt byte boundary', () => {
+      const maxBigInt = BigInt(`0x${'ff'.repeat(MaximumEncodingInt)}`);
+      const maxDecimal = maxBigInt.toString(10);
+      const maxAmount = `${maxDecimal.slice(0, -IntegerPrecision)}.${maxDecimal.slice(-IntegerPrecision)}`;
+
+      expect(parseInteger(maxAmount).toFixed(0)).toBe(maxDecimal);
+
+      const overflowDecimal = (maxBigInt + 1n).toString(10);
+      const overflowAmount = `${overflowDecimal.slice(0, -IntegerPrecision)}.${overflowDecimal.slice(-IntegerPrecision)}`;
+      expect(() => parseInteger(overflowAmount)).toThrow('maximum encoded size');
+      expect(() => parseInteger(BigNumber('1e1000000'))).toThrow('maximum encoded size');
+    });
   });
 });
