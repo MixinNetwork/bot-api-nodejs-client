@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { EventEmitter } from 'node:events';
 import { deflate, gzip, ungzip } from 'pako';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type WebSocket from 'ws';
@@ -7,7 +6,8 @@ import { base64RawURLDecode, base64RawURLEncode } from '../src/client/utils/base
 import { DEFAULT_USER_AGENT } from '../src/client/utils/user-agent';
 import keystore from './keystore';
 
-const { FakeWebSocket, sockets } = vi.hoisted(() => {
+const { FakeWebSocket, sockets } = await vi.hoisted(async () => {
+  const { EventEmitter } = await import('node:events');
   const createdSockets: InstanceType<typeof MockWebSocket>[] = [];
 
   class MockWebSocket extends EventEmitter {
