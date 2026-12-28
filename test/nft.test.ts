@@ -18,7 +18,7 @@ describeIntegration('address', () => {
       },
     };
 
-    const payment = await client.payment.request(tr);
+    const payment = await client.payment.payment(tr);
     console.log('mint collectibles', id, `mixin://codes/${payment.code_id}`);
     expect(payment.trace_id).toEqual(id);
   });

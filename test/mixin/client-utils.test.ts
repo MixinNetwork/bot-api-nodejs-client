@@ -2,8 +2,10 @@ import type { AxiosInstance, AxiosRequestConfig, InternalAxiosRequestConfig } fr
 import { describe, expect, it, vi } from 'vitest';
 import type { AppKeystore, Keystore } from '../../src/client/types';
 import { buildClient } from '../../src/client/utils/client';
+import { CollectibleClient } from '../../src/client/collectible';
 import { MixinApi } from '../../src/client/mixin-client';
 import { NetworkClient } from '../../src/client/network';
+import { PaymentClient } from '../../src/client/payment';
 import { base64RawURLDecode } from '../../src/client/utils/base64';
 import { sha256Hash } from '../../src/client/utils/uniq';
 import { version } from '../../package.json';
@@ -37,12 +39,12 @@ describe('client builders', () => {
         } as Parameters<typeof createClient>[0]['requestConfig'],
       });
 
-      await expect(client.request({ method: 'GET', url: '/network' })).resolves.toBe(true);
+      await expect(client.httpRequest({ method: 'GET', url: '/network' })).resolves.toBe(true);
       const headers = adapter.mock.calls[0][0].headers;
       expect(headers.get('User-Agent')).toBe(expected);
       expect(headers.get('X-Client')).toBe('test');
 
-      await client.request({ method: 'GET', url: '/network', headers: { 'User-Agent': 'request-agent/1.0' } });
+      await client.httpRequest({ method: 'GET', url: '/network', headers: { 'User-Agent': 'request-agent/1.0' } });
       expect(adapter.mock.calls[1][0].headers.get('User-Agent')).toBe('request-agent/1.0');
     });
 
@@ -50,9 +52,45 @@ describe('client builders', () => {
       const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: true }, headers: {}, status: 200, statusText: 'OK' }));
       const client = createClient({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof createClient>[0]['requestConfig'] });
 
-      await client.request({ method: 'GET', url: '/network' });
+      await client.httpRequest({ method: 'GET', url: '/network' });
       expect(adapter.mock.calls[0][0].headers.get('User-Agent')).toBe(`mixin-node-sdk/${version}`);
     });
+  });
+
+  it('preserves custom client instances and their prototype methods', () => {
+    class DomainClient {
+      request() {
+        return 'domain';
+      }
+    }
+
+    const domain = new DomainClient();
+    const Client = buildClient(() => domain);
+    const client = Client({ keystore });
+
+    expect(client).toBe(domain);
+    expect(client.request()).toBe('domain');
+    expect(client.httpRequest).toBeTypeOf('function');
+  });
+
+  it('exposes httpRequest and the dedicated payment and collectible methods without request aliases', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: config.url }, headers: {}, status: 200, statusText: 'OK' }));
+    const config = { keystore, requestConfig: { retry: 0, adapter } };
+    const api = MixinApi(config);
+    const payment = PaymentClient(config);
+    const collection = CollectibleClient(config);
+
+    for (const client of [api, api.payment, api.collection, payment, collection]) {
+      expect(client).not.toHaveProperty('request');
+    }
+    for (const client of [api, payment, collection]) {
+      await expect(client.httpRequest<string>({ method: 'GET', url: '/network' })).resolves.toBe('/network');
+    }
+
+    const params = { asset_id: keystore.app_id };
+    await expect(payment.payment(params)).resolves.toBe('/payments');
+    await expect(collection.transfer('sign', 'raw')).resolves.toBe('/collectibles/requests');
+    expect(adapter.mock.calls.map(([request]) => request.method)).toEqual(['get', 'get', 'get', 'post', 'post']);
   });
 
   it('combines domain methods with the generic request method', async () => {
@@ -74,7 +112,7 @@ describe('client builders', () => {
     });
 
     await expect(client.fetch()).resolves.toBe('/domain');
-    await expect(client.request<string>({ url: '/generic', method: 'GET' })).resolves.toBe('/generic');
+    await expect(client.httpRequest<string>({ url: '/generic', method: 'GET' })).resolves.toBe('/generic');
     expect(client.credentials).toBe(keystore);
     expect(adapter).toHaveBeenCalledTimes(2);
     for (const [config] of adapter.mock.calls) {
@@ -94,7 +132,7 @@ describe('client builders', () => {
       await client.code.fetch(keystore.app_id);
       await client.safe.fetchInscriptionItem('ab'.repeat(32));
       await client.oauth.getToken({ client_id: keystore.app_id, code: 'code', client_secret: 'secret' });
-      await client.request({ method: 'POST', url: '/custom', data: { value: 1 } });
+      await client.httpRequest({ method: 'POST', url: '/custom', data: { value: 1 } });
 
       expect(adapter).toHaveBeenCalledTimes(7);
       for (const [config] of adapter.mock.calls) {
@@ -141,7 +179,7 @@ describe('client builders', () => {
       const adapter = vi.fn();
       const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
 
-      await expect(client.request(config)).rejects.toThrow('Invalid API origin');
+      await expect(client.httpRequest(config)).rejects.toThrow('Invalid API origin');
       expect(adapter).not.toHaveBeenCalled();
     },
   );

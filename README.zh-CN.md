@@ -48,6 +48,8 @@ async function getMe() {
 
 所有 Mixin API 请求（包括网络查询和 OAuth token 交换）都必须传入 keystore。`MixinApi({ keystore })` 和独立客户端均要求该参数，Authorization 请求头不能代替 keystore。SDK 会自动签名请求。
 
+SDK 已移除 `request()` 方法及其业务别名。`MixinApi` 和独立客户端的通用 HTTP 请求统一使用 `client.httpRequest(config)`。
+
 在 `requestConfig` 中传入 `userAgent`，即可设置 HTTP 请求的 User-Agent。独立客户端也支持此选项，其优先级高于 `requestConfig.headers['User-Agent']`。未设置时保持现有请求头行为。
 
 ```js

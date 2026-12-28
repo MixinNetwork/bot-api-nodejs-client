@@ -123,5 +123,5 @@ export const buildNfoTransferRequest = async (client: KeystoreClientReturnType, 
     ],
     extra: buildCollectibleMemo(content),
   });
-  return client.collection.request('sign', raw);
+  return client.collection.transfer('sign', raw);
 };

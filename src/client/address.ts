@@ -16,10 +16,6 @@ export const AddressKeystoreClient = (axiosInstance: AxiosInstance, keystore: Ke
   /** Get an address by addressID */
   fetch: async (addressID: string): Promise<AddressResponse> => axiosInstance.get<unknown, AddressResponse>(`/addresses/${uuidParam(addressID, 'address')}`),
 
-  /** @deprecated Use fetchListOfChain() instead */
-  /** Get a list of withdrawal addresses for the given asset */
-  fetchList: async (assetID: string): Promise<AddressResponse[]> => axiosInstance.get<unknown, AddressResponse[]>(`/assets/${uuidParam(assetID, 'asset')}/addresses`),
-
   fetchListOfChain: async (chainID: string): Promise<AddressResponse[]> =>
     axiosInstance.get<unknown, AddressResponse[]>('/safe/addresses', { params: { chain: uuidParam(chainID, 'chain') } }),
 

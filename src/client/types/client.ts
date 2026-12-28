@@ -17,7 +17,7 @@ export interface HTTPConfig {
 }
 
 export interface BaseClient<KeystoreReturnType> {
-  (config: HTTPConfig): Omit<RequestClient, keyof KeystoreReturnType> & KeystoreReturnType;
+  (config: HTTPConfig): KeystoreReturnType & RequestClient;
 }
 
 export type KeystoreClient<KeystoreReturnType extends object> = (axiosInstance: AxiosInstance, keystore: Keystore) => KeystoreReturnType;
@@ -37,6 +37,4 @@ export type GenericRequestConfig = Partial<
 
 export interface RequestClient {
   httpRequest: <T>(config: GenericRequestConfig) => Promise<T>;
-  /** @deprecated Use httpRequest() instead */
-  request: <T>(config: GenericRequestConfig) => Promise<T>;
 }
