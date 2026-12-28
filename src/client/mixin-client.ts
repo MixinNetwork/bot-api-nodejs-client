@@ -54,5 +54,5 @@ export function MixinApi(config: HTTPConfig): KeystoreClientReturnType & Request
 
   const keystoreClient = KeystoreClient(axiosInstance, keystore);
 
-  return { ...keystoreClient, ...requestClient };
+  return { ...requestClient, ...keystoreClient };
 }

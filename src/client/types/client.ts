@@ -17,7 +17,7 @@ export interface HTTPConfig {
 }
 
 export interface BaseClient<KeystoreReturnType> {
-  (config: HTTPConfig): KeystoreReturnType & RequestClient;
+  (config: HTTPConfig): Omit<RequestClient, keyof KeystoreReturnType> & KeystoreReturnType;
 }
 
 export type KeystoreClient<KeystoreReturnType extends object> = (axiosInstance: AxiosInstance, keystore: Keystore) => KeystoreReturnType;
@@ -28,13 +28,15 @@ export interface BuildClient {
   <KeystoreReturnType extends object>(KeystoreClient: UnionKeystoreClient<KeystoreReturnType>): BaseClient<KeystoreReturnType>;
 }
 
+export type GenericRequestConfig = Partial<
+  Pick<
+    AxiosRequestConfig,
+    'url' | 'method' | 'data' | 'params' | 'headers' | 'proxy' | 'httpAgent' | 'httpsAgent' | 'cancelToken' | 'baseURL' | 'onDownloadProgress' | 'onUploadProgress'
+  >
+>;
+
 export interface RequestClient {
-  request: <T>(
-    config: Partial<
-      Pick<
-        AxiosRequestConfig,
-        'url' | 'method' | 'data' | 'params' | 'headers' | 'proxy' | 'httpAgent' | 'httpsAgent' | 'cancelToken' | 'baseURL' | 'onDownloadProgress' | 'onUploadProgress'
-      >
-    >,
-  ) => Promise<T>;
+  httpRequest: <T>(config: GenericRequestConfig) => Promise<T>;
+  /** @deprecated Use httpRequest() instead */
+  request: <T>(config: GenericRequestConfig) => Promise<T>;
 }
