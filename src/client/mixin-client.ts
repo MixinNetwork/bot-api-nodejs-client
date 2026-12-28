@@ -8,7 +8,6 @@ import { AssetKeystoreClient } from './asset';
 import { AttachmentKeystoreClient } from './attachment';
 import { CircleKeystoreClient } from './circle';
 import { CodeKeystoreClient } from './code';
-import { CollectibleKeystoreClient } from './collectible';
 import { ConversationKeystoreClient } from './conversation';
 import { ExternalKeystoreClient } from './external';
 import { MessageKeystoreClient } from './message';
@@ -17,7 +16,6 @@ import { NetworkBaseClient } from './network';
 import { OAuthBaseClient } from './oauth';
 import { PaymentBaseClient } from './payment';
 import { PinKeystoreClient } from './pin';
-import { TransferKeystoreClient } from './transfer';
 import { UserKeystoreClient } from './user';
 import { UtxoKeystoreClient } from './utxo';
 import { SafeKeystoreClient } from './safe';
@@ -29,7 +27,6 @@ const KeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => ({
   attachment: AttachmentKeystoreClient(axiosInstance),
   circle: CircleKeystoreClient(axiosInstance),
   code: CodeKeystoreClient(axiosInstance),
-  collection: CollectibleKeystoreClient(axiosInstance, keystore),
   conversation: ConversationKeystoreClient(axiosInstance, keystore),
   external: ExternalKeystoreClient(axiosInstance),
   message: MessageKeystoreClient(axiosInstance, keystore),
@@ -39,7 +36,6 @@ const KeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => ({
   payment: PaymentBaseClient(axiosInstance),
   pin: PinKeystoreClient(axiosInstance, keystore),
   safe: SafeKeystoreClient(axiosInstance, keystore),
-  transfer: TransferKeystoreClient(axiosInstance, keystore),
   user: UserKeystoreClient(axiosInstance),
   utxo: UtxoKeystoreClient(axiosInstance),
 });

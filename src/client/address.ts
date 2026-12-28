@@ -1,7 +1,7 @@
 import type { AxiosInstance } from 'axios';
 import type Keystore from './types/keystore';
 import type { AddressResponse, AddressRequest } from './types/address';
-import { getCreateAddressTipBody, getRemoveAddressTipBody, signEd25519PIN, signTipBody } from './utils/pin';
+import { getCreateAddressTipBody, getRemoveAddressTipBody, isSpendPrivateSum, signEd25519PIN, signTipBody } from './utils/pin';
 import { buildClient } from './utils/client';
 import { uuidParam } from './utils/path';
 
@@ -21,19 +21,27 @@ export const AddressKeystoreClient = (axiosInstance: AxiosInstance, keystore: Ke
 
   /** Create a new withdrawal address */
   create: (pin: string, params: AddressRequest): Promise<AddressResponse> => {
-    const msg = getCreateAddressTipBody(params.asset_id, params.destination, params.tag ?? '', params.label);
-    const signedTipPin = signTipBody(pin, msg);
+    const tag = params.tag ?? '';
+    const msg = getCreateAddressTipBody(params.asset_id, params.destination, tag, params.label);
+    const signedTipPin = signTipBody(pin, msg, isSpendPrivateSum(keystore));
     const encrypted = signEd25519PIN(signedTipPin, keystore);
-    return axiosInstance.post<unknown, AddressResponse>('/addresses', { ...params, pin: encrypted });
+    return axiosInstance.post<unknown, AddressResponse>('/addresses', {
+      chain_id: params.chain_id,
+      asset_id: params.asset_id,
+      label: params.label,
+      destination: params.destination,
+      tag,
+      pin_base64: encrypted,
+    });
   },
 
   /** Delete a specified address by addressID */
   delete: async (pin: string, addressID: string): Promise<any> => {
     uuidParam(addressID, 'address');
     const msg = getRemoveAddressTipBody(addressID);
-    const signedTipPin = signTipBody(pin, msg);
+    const signedTipPin = signTipBody(pin, msg, isSpendPrivateSum(keystore));
     const encrypted = signEd25519PIN(signedTipPin, keystore);
-    return axiosInstance.post<unknown, any>(`/addresses/${addressID}/delete`, { pin: encrypted });
+    return axiosInstance.post<unknown, any>(`/addresses/${addressID}/delete`, { pin_base64: encrypted });
   },
 });
 

@@ -9,7 +9,6 @@ export { AssetClient } from './asset';
 export { AttachmentClient } from './attachment';
 export { CircleClient } from './circle';
 export { CodeClient } from './code';
-export { CollectibleClient, MintMinimumCost, GroupMembers, GroupThreshold } from './collectible';
 export { ConversationClient } from './conversation';
 export { ExternalClient } from './external';
 export { MessageClient } from './message';
@@ -19,7 +18,6 @@ export { OAuthClient } from './oauth';
 export { PaymentClient } from './payment';
 export { PinClient } from './pin';
 export { SafeClient } from './safe';
-export { TransferClient } from './transfer';
 export { UserClient } from './user';
 export { UtxoClient } from './utxo';
 

@@ -4,6 +4,4 @@ export interface TransferRequest {
   amount?: string;
   trace_id?: string;
   memo?: string;
-
-  pin?: string;
 }

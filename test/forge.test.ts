@@ -1,7 +1,6 @@
 import { pki, util, cipher, md } from 'node-forge';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { cbc } from '@noble/ciphers/aes.js';
-import { Uint64LE as Uint64 } from 'int64-buffer';
 import { v4, stringify } from 'uuid';
 import { getKeyPair, getRandomBytes, sharedEd25519Key, getNanoTime, sha256Hash, uniqueConversationID } from '../src';
 import { app_pin } from './common';
@@ -50,9 +49,11 @@ describe('forge', () => {
 
   it('cipher', async () => {
     const _pin = Buffer.from(app_pin, 'hex');
-    const iterator = Buffer.from(new Uint64(getNanoTime()).toBuffer());
-    const time = Buffer.from(new Uint64(Date.now() / 1000).toBuffer());
-    let buffer = Buffer.concat([_pin, time, iterator]);
+    const iterator = Buffer.alloc(8);
+    iterator.writeBigUInt64LE(getNanoTime(), 0);
+    const time = Buffer.alloc(8);
+    time.writeBigUInt64LE(BigInt(Math.floor(Date.now() / 1000)), 0);
+    const buffer = Buffer.concat([_pin, time, iterator]);
 
     const iv = getRandomBytes(16);
     const sharedKey = sharedEd25519Key(keystore);

@@ -1,8 +1,6 @@
 import md5 from 'md5';
 import { parse as UUIDParse, stringify } from 'uuid';
-import type { CollectibleOutputsResponse, NFOMemo } from '../types';
-import type { KeystoreClientReturnType } from '../mixin-client';
-import { buildMultiSigsTransaction, encodeScript } from './multisigs';
+import type { NFOMemo } from '../types';
 import { Encoder } from './encoder';
 import { Decoder } from './decoder';
 
@@ -94,34 +92,4 @@ export const decodeNfoMemo = (hexMemo: string) => {
 
   nm.extra = Buffer.from(decoder.readBytes(), 'hex').toString();
   return nm;
-};
-
-export const buildNfoTransferRequest = async (client: KeystoreClientReturnType, utxo: CollectibleOutputsResponse, receivers: string[], threshold: number, content = '') => {
-  const keys = await client.transfer.outputs([
-    {
-      receivers,
-      index: 0,
-    },
-  ]);
-
-  const raw = buildMultiSigsTransaction({
-    version: 2,
-    asset: DefaultNftAssetId,
-    inputs: [
-      {
-        hash: utxo.transaction_hash,
-        index: utxo.output_index,
-      },
-    ],
-    outputs: [
-      {
-        amount: '1',
-        mask: keys[0].mask,
-        keys: keys[0].keys,
-        script: encodeScript(threshold),
-      },
-    ],
-    extra: buildCollectibleMemo(content),
-  });
-  return client.collection.transfer('sign', raw);
 };

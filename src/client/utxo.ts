@@ -12,7 +12,7 @@ import type {
   UtxoOutput,
   SafeTransactionRecipient,
 } from './types';
-import { blake3Hash, deriveGhostPublicKey, getPublicFromMainnetAddress, getTotalBalanceFromOutputs, hashMembers, integerToBytes, uniqueConversationID } from './utils';
+import { blake3Hash, deriveGhostPublicKey, getPublicFromMainnetAddress, getTotalBalanceFromOutputs, hashMembers, integerToBytes, uniqueObjectID } from './utils';
 import { buildClient } from './utils/client';
 import { edwards25519 as ed, newKeyFromSeed } from './utils/ed25519';
 import { uuidOrHashParam } from './utils/path';
@@ -33,7 +33,7 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
     axiosInstance.get<unknown, SafeUtxoOutput[]>(`/safe/outputs`, {
       params: {
         ...params,
-        members: params.members ? hashMembers(params.members) : undefined,
+        members: params.members?.length ? hashMembers(params.members) : undefined,
       },
     }),
 
@@ -91,7 +91,7 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
           keys,
         };
       } else {
-        const hint = uniqueConversationID(traceHash.toString('hex'), seedHash.toString('hex'));
+        const hint = uniqueObjectID(traceHash.toString('hex'), seedHash.toString('hex'));
         uuidRequests.push({
           receivers: [...ma.uuidMembers].sort(),
           index: i,

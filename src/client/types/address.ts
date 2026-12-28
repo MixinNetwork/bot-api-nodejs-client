@@ -5,12 +5,14 @@ export interface AddressResponse {
   chain_id: string;
   destination: string;
   dust: string;
+  fee: string;
   label: string;
   tag: string;
   updated_at: string;
 }
 
 export interface AddressRequest {
+  chain_id: string;
   asset_id: string;
   label: string;
   /** alias public_key */

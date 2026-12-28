@@ -2,7 +2,8 @@ import type { AxiosInstance } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import type { SafeTransactionRecipient, SafeUtxoOutput } from '../../src/client/types';
 import { UtxoKeystoreClient } from '../../src/client/utxo';
-import { hashMembers } from '../../src/client/utils/uniq';
+import { integerToBytes } from '../../src/client/utils/encoder';
+import { blake3Hash, hashMembers, uniqueConversationID, uniqueObjectID } from '../../src/client/utils/uniq';
 
 const firstID = 'd1e9ec7e-199d-4578-91a0-a69d9a7ba048';
 const secondID = '965e5c6e-434c-3fa9-b780-c50f43cd955c';
@@ -22,8 +23,22 @@ describe('UTXO client', () => {
     });
   });
 
+  it('omits members hash when safeOutputs receives an empty members array', async () => {
+    const get = vi.fn().mockResolvedValue([]);
+    const client = UtxoKeystoreClient({ get } as unknown as AxiosInstance);
+
+    await client.safeOutputs({ members: [] });
+
+    expect(get).toHaveBeenCalledWith('/safe/outputs', {
+      params: { members: undefined },
+    });
+  });
+
   it('sums only the safe outputs returned by the API', async () => {
-    const outputs = [{ amount: '0.1' }, { amount: '0.2' }] as SafeUtxoOutput[];
+    const outputs = [
+      { output_id: 'out-1', amount: '0.1' },
+      { output_id: 'out-2', amount: '0.2' },
+    ] as SafeUtxoOutput[];
     const get = vi.fn().mockResolvedValue(outputs);
     const client = UtxoKeystoreClient({ get } as unknown as AxiosInstance);
 
@@ -33,7 +48,7 @@ describe('UTXO client', () => {
     });
   });
 
-  it('requests UUID ghost keys in sorted order without mutating recipients', async () => {
+  it('requests UUID ghost keys with Go-compatible ordered hint without mutating recipients', async () => {
     const ghost = { mask: '11'.repeat(32), keys: ['22'.repeat(32)] };
     const post = vi.fn().mockResolvedValue([ghost]);
     const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
@@ -44,16 +59,36 @@ describe('UTXO client', () => {
       mixAddress: { version: 2, threshold: 2, uuidMembers: members, xinMembers: [] },
     };
 
-    await expect(client.ghostKey([recipient], 'trace-id', '33'.repeat(32))).resolves.toEqual([ghost]);
+    // Find a trace where seedHash < traceHash so ordered uniqueObjectID differs from sorted uniqueConversationID.
+    let trace = 'trace-0';
+    let traceHashHex = '';
+    let seedHashHex = '';
+    for (let i = 0; i < 100; i += 1) {
+      const candidate = `trace-${i}`;
+      const th = blake3Hash(Buffer.from(candidate));
+      const sh = blake3Hash(Buffer.concat([th, Buffer.from(integerToBytes(0))]));
+      if (sh.toString('hex') < th.toString('hex')) {
+        trace = candidate;
+        traceHashHex = th.toString('hex');
+        seedHashHex = sh.toString('hex');
+        break;
+      }
+    }
+    expect(seedHashHex < traceHashHex).toBe(true);
+
+    const expectedHint = uniqueObjectID(traceHashHex, seedHashHex);
+    expect(expectedHint).not.toBe(uniqueConversationID(traceHashHex, seedHashHex));
+
+    await expect(client.ghostKey([recipient], trace, '33'.repeat(32))).resolves.toEqual([ghost]);
 
     expect(members).toEqual(original);
     expect(post).toHaveBeenCalledOnce();
     expect(post.mock.calls[0][0]).toBe('/safe/keys');
-    expect(post.mock.calls[0][1][0]).toMatchObject({
+    expect(post.mock.calls[0][1][0]).toEqual({
       receivers: [secondID, firstID],
       index: 0,
+      hint: expectedHint,
     });
-    expect(post.mock.calls[0][1][0].hint).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it('does not request ghost keys for withdrawal recipients', async () => {

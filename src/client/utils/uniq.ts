@@ -12,16 +12,21 @@ export const hashMembers = (ids: string[]): string => {
   return newHash(Buffer.from(key)).toString('hex');
 };
 
-/** Generate an unique conversation id for contact */
-export const uniqueConversationID = (userID: string, recipientID: string): string => {
-  const [minId, maxId] = [userID, recipientID].sort();
-  const res = md5(minId + maxId);
+/** Generate a deterministic UUIDv3 from ordered arguments, matching Go SDK UniqueObjectId */
+export const uniqueObjectID = (...args: string[]): string => {
+  const res = md5(args.join(''));
   const bytes = Buffer.from(res, 'hex');
 
   bytes[6] = (bytes[6] & 0x0f) | 0x30;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
 
   return uuidStringify(bytes);
+};
+
+/** Generate an unique conversation id for contact */
+export const uniqueConversationID = (userID: string, recipientID: string): string => {
+  const [minId, maxId] = [userID, recipientID].sort();
+  return uniqueObjectID(minId, maxId);
 };
 export const newHash = (data: Buffer) => Buffer.from(sha3_256.create().update(toBytes(data)).digest());
 

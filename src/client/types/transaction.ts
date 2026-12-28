@@ -9,8 +9,6 @@ export interface RawTransactionRequest {
     receivers: string[];
     threshold: number;
   };
-
-  pin?: string;
 }
 
 export interface GhostInputRequest {

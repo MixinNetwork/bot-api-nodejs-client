@@ -10,6 +10,7 @@ const fn = ed25519.Point.Fn;
 const toBytes = (data: Buffer | Uint8Array) => new Uint8Array(data);
 
 const isReduced = (x: Buffer) => {
+  if (x.byteLength !== 32) return false;
   for (let i = x.byteLength - 1; i >= 0; i--) {
     if (x.at(i)! > scMinusOne.at(i)!) return false;
     if (x.at(i)! < scMinusOne.at(i)!) return true;

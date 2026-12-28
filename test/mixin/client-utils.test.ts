@@ -2,7 +2,6 @@ import axios, { type AxiosInstance, type AxiosRequestConfig, type InternalAxiosR
 import { describe, expect, it, vi } from 'vitest';
 import type { AppKeystore, Keystore } from '../../src/client/types';
 import { buildClient } from '../../src/client/utils/client';
-import { CollectibleClient } from '../../src/client/collectible';
 import { MixinApi } from '../../src/client/mixin-client';
 import { NetworkClient } from '../../src/client/network';
 import { PaymentClient } from '../../src/client/payment';
@@ -84,24 +83,22 @@ describe('client builders', () => {
     expect(client.httpRequest).toBeTypeOf('function');
   });
 
-  it('exposes httpRequest and the dedicated payment and collectible methods without request aliases', async () => {
+  it('exposes httpRequest and the dedicated payment method without request aliases', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: config.url }, headers: {}, status: 200, statusText: 'OK' }));
     const config = { keystore, requestConfig: { retry: 0, adapter } };
     const api = MixinApi(config);
     const payment = PaymentClient(config);
-    const collection = CollectibleClient(config);
 
-    for (const client of [api, api.payment, api.collection, payment, collection]) {
+    for (const client of [api, api.payment, payment]) {
       expect(client).not.toHaveProperty('request');
     }
-    for (const client of [api, payment, collection]) {
+    for (const client of [api, payment]) {
       await expect(client.httpRequest<string>({ method: 'GET', url: '/network' })).resolves.toBe('/network');
     }
 
     const params = { asset_id: keystore.app_id };
     await expect(payment.payment(params)).resolves.toBe('/payments');
-    await expect(collection.transfer('sign', 'raw')).resolves.toBe('/collectibles/requests');
-    expect(adapter.mock.calls.map(([request]) => request.method)).toEqual(['get', 'get', 'get', 'post', 'post']);
+    expect(adapter.mock.calls.map(([request]) => request.method)).toEqual(['get', 'get', 'post']);
   });
 
   it('combines domain methods with the generic request method', async () => {

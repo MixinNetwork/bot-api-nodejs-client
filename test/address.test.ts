@@ -7,7 +7,7 @@ describeIntegration('address', () => {
   let tmpAddressID = '';
 
   it('create address if not exsits', async () => {
-    const receive = await client.address.create(app_pin, { asset_id, destination, label: 'test' });
+    const receive = await client.address.create(app_pin, { chain_id: asset_id, asset_id, destination, label: 'test' });
     console.log(receive);
     const res = await client.address.fetch(receive.address_id);
     expect(res.address_id).toEqual(receive.address_id);

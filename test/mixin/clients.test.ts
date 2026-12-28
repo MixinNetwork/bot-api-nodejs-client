@@ -2,7 +2,6 @@ import type { AxiosInstance } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { AppKeystoreClient } from '../../src/client/app';
 import { CircleKeystoreClient } from '../../src/client/circle';
-import { CollectibleKeystoreClient } from '../../src/client/collectible';
 import { ConversationKeystoreClient } from '../../src/client/conversation';
 import { MultisigKeystoreClient } from '../../src/client/multisig';
 import keystore from '../keystore';
@@ -72,10 +71,7 @@ describe('API clients', () => {
   });
 });
 
-describe.each([
-  { path: '/multisigs/requests', createClient: MultisigKeystoreClient },
-  { path: '/collectibles/requests', createClient: CollectibleKeystoreClient },
-])('$path', ({ path, createClient }) => {
+describe.each([{ path: '/multisigs/requests', createClient: MultisigKeystoreClient }])('$path', ({ path, createClient }) => {
   const requestID = '67a87828-18f5-46a1-b6cc-c72a97a77c43';
 
   it.each(['not-a-uuid', `${requestID}/extra#details`, `${requestID}%2Fextra%23details`, `${requestID}\n`, null])('rejects an invalid request ID: %s', async invalidID => {
@@ -94,6 +90,6 @@ describe.each([
 
     await client[action]('123456', requestID);
 
-    expect(post).toHaveBeenCalledExactlyOnceWith(`${path}/${requestID}/${action}`, { pin: expect.stringMatching(/^[A-Za-z0-9_-]+$/) });
+    expect(post).toHaveBeenCalledExactlyOnceWith(`${path}/${requestID}/${action}`, { pin_base64: expect.stringMatching(/^[A-Za-z0-9_-]+$/) });
   });
 });

@@ -2,7 +2,7 @@ import { v4 as uuid } from 'uuid';
 import type { MixinInvoice } from '../../src/client/types/invoice';
 import { signAccessToken } from '../../src/client/utils/auth';
 import { base64RawURLEncode, base64RawURLDecode } from '../../src/client/utils/base64';
-import { hashMembers, newHash, uniqueConversationID } from '../../src/client/utils/uniq';
+import { hashMembers, newHash, uniqueConversationID, uniqueObjectID } from '../../src/client/utils/uniq';
 import {
   buildMixAddress,
   getMainnetAddressFromPublic,
@@ -60,9 +60,11 @@ describe('Tests for utils', () => {
     expect(reverseIds).toEqual(originalOrder);
   });
 
-  test('tests for uniqueConversationID', () => {
+  test('tests for uniqueConversationID and uniqueObjectID', () => {
     expect(uniqueConversationID('965e5c6e-434c-3fa9-b780-c50f43cd955c', 'd1e9ec7e-199d-4578-91a0-a69d9a7ba048')).toMatch('60478c27-1052-3df5-b938-b96a8b907e76');
     expect(uniqueConversationID('d1e9ec7e-199d-4578-91a0-a69d9a7ba048', '965e5c6e-434c-3fa9-b780-c50f43cd955c')).toMatch('60478c27-1052-3df5-b938-b96a8b907e76');
+    expect(uniqueObjectID('965e5c6e-434c-3fa9-b780-c50f43cd955c', 'd1e9ec7e-199d-4578-91a0-a69d9a7ba048')).toBe('60478c27-1052-3df5-b938-b96a8b907e76');
+    expect(uniqueObjectID('d1e9ec7e-199d-4578-91a0-a69d9a7ba048', '965e5c6e-434c-3fa9-b780-c50f43cd955c')).not.toBe('60478c27-1052-3df5-b938-b96a8b907e76');
   });
 
   test('tests for auth', () => {

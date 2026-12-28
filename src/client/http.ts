@@ -1,6 +1,6 @@
 import axios from 'axios';
 import type { AxiosInstance, AxiosResponse } from 'axios';
-import axiosRetry, { isIdempotentRequestError } from 'axios-retry';
+import axiosRetry from 'axios-retry';
 import { v4 as uuid } from 'uuid';
 import isRetryAllowed from 'is-retry-allowed';
 import type { Keystore } from './types/keystore';
@@ -15,7 +15,7 @@ const API_ORIGIN = 'https://api.mixin.one';
 const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
 
 export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance {
-  const timeout = config?.timeout ?? 3000;
+  const timeout = config?.timeout ?? 10000;
   const hasHeaderUserAgent = Object.keys(config?.headers ?? {}).some(key => key.toLowerCase() === 'user-agent');
   const retries = config?.retry ?? 5;
 
@@ -63,26 +63,38 @@ export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance 
   });
 
   ins.interceptors.response.use(async (res: AxiosResponse) => {
+    if (!res.data || typeof res.data !== 'object') {
+      throw new Error('Invalid API response: expected JSON object');
+    }
     const { data, error } = res.data;
-    if (error) throw new ResponseError(error.code, error.description, error.status, error.extra, res.config.headers.get('X-Request-Id')?.toString(), error);
+    if (error) {
+      throw new ResponseError(error.code, error.description, error.status, error.extra, res.config?.headers?.get?.('X-Request-Id')?.toString(), error);
+    }
     return data;
-  });
-
-  ins.interceptors.response.use(undefined, async (e: any) => {
-    await config?.responseCallback?.(e);
-    await config?.errorMap?.(e);
-    return Promise.reject(e);
   });
 
   axiosRetry(ins, {
     retries,
     shouldResetTimeout: true,
     retryDelay: () => 500,
-    retryCondition: error =>
-      (!error.response &&
-        Boolean(error.code) && // Prevents retrying cancelled requests
-        isRetryAllowed(error)) ||
-      isIdempotentRequestError(error),
+    retryCondition: error => {
+      if (axios.isCancel(error) || error.code === 'ERR_CANCELED' || error.code === 'ECONNABORTED') {
+        return false;
+      }
+      if (error.config?.method?.toLowerCase() !== 'get') {
+        return false;
+      }
+      if (error.response) {
+        return error.response.status >= 500 && error.response.status <= 599;
+      }
+      return Boolean(error.code) && isRetryAllowed(error);
+    },
+  });
+
+  ins.interceptors.response.use(undefined, async (e: any) => {
+    await config?.responseCallback?.(e);
+    await config?.errorMap?.(e);
+    return Promise.reject(e);
   });
 
   return ins;

@@ -24,16 +24,28 @@ export interface KernelDeposit {
   deposit_index: number;
 }
 
-export interface SafeUtxoOutput extends UtxoOutput {
+export interface SafeUtxoOutput {
+  type: 'output';
+  output_id: string;
+  transaction_hash: string;
+  output_index: number;
   asset_id: string;
   kernel_asset_id: string;
-  receivers: string[];
-  receivers_hash: string;
-  receivers_threshold: number;
-  senders: string[];
+  amount: string;
+  mask: string;
+  keys: string[];
   senders_hash: string;
   senders_threshold: number;
+  senders: string[];
+  receivers_hash: string;
+  receivers_threshold: number;
+  receivers: string[];
+  extra: string;
+  state: UtxoState;
   sequence: number;
+  created_at: string;
+  signers: string[];
+  signed_by: string;
 
   inscription_hash?: string;
   deposit?: KernelDeposit;

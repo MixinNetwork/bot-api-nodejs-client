@@ -9,6 +9,7 @@ export interface AppKeystore extends SessionKeystore {
   session_id: string;
   server_public_key: string;
   spend_private_key?: string;
+  is_spend_private_sum?: boolean;
 }
 
 export interface OAuthKeystore {

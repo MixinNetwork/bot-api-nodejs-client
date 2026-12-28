@@ -87,7 +87,14 @@ describe('HTTP client', () => {
       throw new AxiosError('connection reset', 'ECONNRESET', config);
     });
     const client = http(keystore, { retry: 1, adapter } as Parameters<typeof http>[1]);
-    await client.put('/resource', { toJSON }, { headers: { 'Content-Type': false }, params: { q: "O'Reilly" }, paramsSerializer: { serialize } });
+    await client.request({
+      method: 'GET',
+      url: '/resource',
+      data: { toJSON },
+      headers: { 'Content-Type': false },
+      params: { q: "O'Reilly" },
+      paramsSerializer: { serialize },
+    });
 
     expect(toJSON).toHaveBeenCalledOnce();
     expect(adapter).toHaveBeenCalledTimes(2);
@@ -95,7 +102,7 @@ describe('HTTP client', () => {
       expect(client.getUri(config)).toBe('https://api.mixin.one/resource?q=O%27Reilly');
       expect(config.headers.getContentType()).toBe('application/json');
       expect(config.data).toBe('{"value":"only once"}');
-      return expectSignedRequest(config.headers, 'PUT/resource?q=O%27Reilly', config.data);
+      return expectSignedRequest(config.headers, 'GET/resource?q=O%27Reilly', config.data);
     });
     expect(serialize).toHaveBeenCalledOnce();
     expect(ids[0]).not.toBe(ids[1]);
@@ -312,5 +319,104 @@ describe('HTTP client', () => {
     await expect(client.get('/resource')).rejects.toBe(transportError);
     expect(responseCallback).toHaveBeenCalledWith(transportError);
     expect(errorMap).toHaveBeenCalledWith(transportError);
+  });
+
+  it('never retries in-flight cancelled requests (ERR_CANCELED) or timeouts (ECONNABORTED)', async () => {
+    for (const code of ['ERR_CANCELED', 'ECONNABORTED'] as const) {
+      const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+        throw new AxiosError(`failed with ${code}`, code, config);
+      });
+      const responseCallback = vi.fn();
+      const client = http(keystore, { retry: 2, responseCallback, adapter } as Parameters<typeof http>[1]);
+
+      await expect(client.get('/resource')).rejects.toMatchObject({ code });
+      expect(adapter).toHaveBeenCalledOnce();
+      expect(responseCallback).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('only retries GET requests (never POST/PUT/DELETE) and never retries HTTP 429', async () => {
+    for (const method of ['post', 'put', 'delete'] as const) {
+      const networkAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+        throw new AxiosError('connection reset', 'ECONNRESET', config);
+      });
+      const client = http(keystore, { retry: 2, adapter: networkAdapter } as Parameters<typeof http>[1]);
+      await expect(client.request({ method, url: '/resource', data: { amount: '1' } })).rejects.toMatchObject({ code: 'ECONNRESET' });
+      expect(networkAdapter).toHaveBeenCalledOnce();
+    }
+
+    const serverAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError('server error', 'ERR_BAD_RESPONSE', config, undefined, {
+        config,
+        data: { error: { code: 500, description: 'Internal Server Error', status: 500 } },
+        headers: {},
+        status: 500,
+        statusText: 'Internal Server Error',
+      });
+    });
+    const postServerClient = http(keystore, { retry: 2, adapter: serverAdapter } as Parameters<typeof http>[1]);
+    await expect(postServerClient.post('/resource', { amount: '1' })).rejects.toBeInstanceOf(AxiosError);
+    expect(serverAdapter).toHaveBeenCalledOnce();
+
+    const rateLimitAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError('too many requests', 'ERR_BAD_REQUEST', config, undefined, {
+        config,
+        data: { error: { code: 429, description: 'Too Many Requests', status: 429 } },
+        headers: {},
+        status: 429,
+        statusText: 'Too Many Requests',
+      });
+    });
+    const rateLimitClient = http(keystore, { retry: 2, adapter: rateLimitAdapter } as Parameters<typeof http>[1]);
+    await expect(rateLimitClient.get('/resource')).rejects.toBeInstanceOf(AxiosError);
+    expect(rateLimitAdapter).toHaveBeenCalledOnce();
+  });
+
+  it('skips error hooks when a retry succeeds and invokes them when retries are exhausted', async () => {
+    const responseCallback = vi.fn();
+    const errorMap = vi.fn();
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => response(config, { data: { ok: true } }));
+    adapter.mockImplementationOnce(async config => {
+      throw new AxiosError('connection reset', 'ECONNRESET', config);
+    });
+    const client = http(keystore, { retry: 1, responseCallback, errorMap, adapter } as Parameters<typeof http>[1]);
+
+    await expect(client.get('/resource')).resolves.toEqual({ ok: true });
+    expect(adapter).toHaveBeenCalledTimes(2);
+    expect(responseCallback).not.toHaveBeenCalled();
+    expect(errorMap).not.toHaveBeenCalled();
+
+    const failingAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError('connection reset', 'ECONNRESET', config);
+    });
+    const failingClient = http(keystore, { retry: 1, responseCallback, errorMap, adapter: failingAdapter } as Parameters<typeof http>[1]);
+
+    await expect(failingClient.get('/resource')).rejects.toMatchObject({ code: 'ECONNRESET' });
+    expect(failingAdapter).toHaveBeenCalledTimes(2);
+    expect(responseCallback).toHaveBeenCalled();
+    expect(errorMap).toHaveBeenCalled();
+  });
+
+  it('rejects non-object 200 payloads and passes non-2xx AxiosError through unchanged', async () => {
+    for (const badBody of [null, undefined, '<html>502 Bad Gateway</html>']) {
+      const badAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => response(config, badBody));
+      const badClient = http(keystore, { retry: 0, adapter: badAdapter } as Parameters<typeof http>[1]);
+      await expect(badClient.get('/resource')).rejects.toThrow('Invalid API response: expected JSON object');
+    }
+
+    const apiError = { code: 401, description: 'Unauthorized', status: 401, extra: { reason: 'expired' } };
+    const httpErrAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError('Request failed with status code 401', 'ERR_BAD_REQUEST', config, undefined, {
+        config,
+        data: { error: apiError },
+        headers: {},
+        status: 401,
+        statusText: 'Unauthorized',
+      });
+    });
+    const responseCallback = vi.fn();
+    const httpErrClient = http(keystore, { retry: 0, responseCallback, adapter: httpErrAdapter } as Parameters<typeof http>[1]);
+    await expect(httpErrClient.get('/me')).rejects.toBeInstanceOf(AxiosError);
+    expect(responseCallback.mock.calls[0][0]).toBeInstanceOf(AxiosError);
   });
 });

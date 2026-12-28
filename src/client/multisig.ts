@@ -18,7 +18,7 @@ export const MultisigKeystoreClient = (axiosInstance: AxiosInstance, keystore: K
   const initMultisig = async (pin: string, requestID: string, action: MultisigAction): Promise<MultisigRequestResponse> => {
     uuidParam(requestID, 'request');
     const encrypted = signEd25519PIN(pin, keystore);
-    return axiosInstance.post<unknown, MultisigRequestResponse>(`/multisigs/requests/${requestID}/${action}`, { pin: encrypted });
+    return axiosInstance.post<unknown, MultisigRequestResponse>(`/multisigs/requests/${requestID}/${action}`, { pin_base64: encrypted });
   };
 
   return {

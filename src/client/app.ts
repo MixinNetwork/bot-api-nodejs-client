@@ -12,7 +12,7 @@ import type {
 } from './types/app';
 import { Keystore } from './types';
 import { buildClient } from './utils/client';
-import { getOwnershipTransferTipBody, signEd25519PIN, signTipBody } from './utils';
+import { getOwnershipTransferTipBody, isSpendPrivateSum, signEd25519PIN, signTipBody } from './utils';
 import { uuidParam } from './utils/path';
 
 // TODO add app api for developer document
@@ -83,7 +83,7 @@ export const AppKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keysto
   migrate: async (pin: string, receiverID: string) => {
     const appID = uuidParam(keystore.app_id, 'app');
     const msg = getOwnershipTransferTipBody(receiverID);
-    const signedTipPin = signTipBody(pin, msg);
+    const signedTipPin = signTipBody(pin, msg, isSpendPrivateSum(keystore));
     const pin_base64 = signEd25519PIN(signedTipPin, keystore);
     return axiosInstance.post<unknown, AppResponse>(`/apps/${appID}/transfer`, {
       pin_base64,

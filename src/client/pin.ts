@@ -2,7 +2,8 @@ import type { AxiosInstance } from 'axios';
 import type Keystore from './types/keystore';
 import type { AuthenticationUserResponse } from './types/user';
 import { buildClient } from './utils/client';
-import { signTipBody, getNanoTime, getTipPinUpdateMsg, getVerifyPinTipBody, signEd25519PIN } from './utils/pin';
+import { isHash } from './utils/path';
+import { signTipBody, getNanoTime, getTipPinUpdateMsg, getVerifyPinTipBody, isSpendPrivateSum, signEd25519PIN } from './utils/pin';
 
 /**
  * Methods to verify or update pin with keystore
@@ -18,8 +19,9 @@ export const PinKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keysto
   }
 
   function updateTipPin(firstPin: string, secondPin: string, counter: number): Promise<AuthenticationUserResponse> {
+    if (!isHash(secondPin)) throw new Error('invalid public key');
+    if (!Number.isSafeInteger(counter) || counter < 0) throw new Error('invalid counter');
     const pubTipBuf = Buffer.from(secondPin, 'hex');
-    if (pubTipBuf.byteLength !== 32) throw new Error('invalid public key');
     const pubTipHex = getTipPinUpdateMsg(pubTipBuf, counter).toString('hex');
 
     const oldEncrypted = firstPin ? signEd25519PIN(firstPin, keystore) : '';
@@ -31,17 +33,17 @@ export const PinKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keysto
     /** Verify a user's PIN, the iterator of the pin will increment also */
     verify: (pin: string) => {
       const encrypted = signEd25519PIN(pin, keystore);
-      return axiosInstance.post<unknown, AuthenticationUserResponse>('/pin/verify', { pin: encrypted });
+      return axiosInstance.post<unknown, AuthenticationUserResponse>('/pin/verify', { pin_base64: encrypted });
     },
 
-    verifyTipPin: (pin: string) => {
+    verifyTipPin: (pin: string, isSum = isSpendPrivateSum(keystore)) => {
       const timestamp = getNanoTime();
       const msg = getVerifyPinTipBody(timestamp);
-      const signedTipPin = signTipBody(pin, msg);
-      return axiosInstance.post<unknown, AuthenticationUserResponse>('/pin/verify', {
-        pin_base64: signEd25519PIN(signedTipPin, keystore),
-        timestamp,
-      });
+      const signedTipPin = signTipBody(pin, msg, isSum);
+      const encrypted = signEd25519PIN(signedTipPin, keystore, timestamp);
+      // Serialize the 64-bit nanosecond timestamp verbatim without IEEE-754 float64 rounding.
+      const body = `{"pin_base64":${JSON.stringify(encrypted)},"timestamp":${timestamp.toString()}}`;
+      return axiosInstance.post<unknown, AuthenticationUserResponse>('/pin/verify', body);
     },
 
     /** Change the PIN of the user, or setup a new PIN if it is not set yet */
