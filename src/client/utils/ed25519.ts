@@ -50,6 +50,18 @@ const scalarBaseMult = (x: bigint) => {
 
 const scalarBaseMultToPoint = (x: bigint) => base.multiply(x);
 
+export const checkPublicKey = (pub: Buffer | Uint8Array): boolean => {
+  if (pub.length !== 32) return false;
+  try {
+    const bytes = toBytes(pub);
+    const point = ed25519.Point.fromBytes(bytes);
+    if (point.is0() || !point.isTorsionFree()) return false;
+    return Buffer.from(point.toBytes()).equals(bytes);
+  } catch {
+    return false;
+  }
+};
+
 export const publicFromPrivate = (priv: Buffer) => {
   const x = setCanonicalBytes(priv);
   const v = scalarBaseMult(x);
@@ -125,6 +137,7 @@ export const edwards25519 = {
   setUniformBytes,
 
   isReduced,
+  checkPublicKey,
   publicFromPrivate,
   scalarBaseMult,
   scalarBaseMultToPoint,

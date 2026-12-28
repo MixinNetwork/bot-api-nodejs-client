@@ -2,8 +2,18 @@ import { v4 as uuid } from 'uuid';
 import type { MixinInvoice } from '../../src/client/types/invoice';
 import { signAccessToken } from '../../src/client/utils/auth';
 import { base64RawURLEncode, base64RawURLDecode } from '../../src/client/utils/base64';
-import { hashMembers, uniqueConversationID } from '../../src/client/utils/uniq';
-import { buildMixAddress, getMainnetAddressFromSeed, getMixAddressStringFromBuffer, getPublicFromMainnetAddress, parseMixAddress } from '../../src/client/utils/address';
+import { hashMembers, newHash, uniqueConversationID } from '../../src/client/utils/uniq';
+import {
+  buildMixAddress,
+  getMainnetAddressFromPublic,
+  getMainnetAddressFromSeed,
+  getMixAddressStringFromBuffer,
+  getPublicFromMainnetAddress,
+  MixAddressVersion,
+  parseMixAddress,
+  parseMixAddressBuffer,
+} from '../../src/client/utils/address';
+import { newKeyFromSeed, publicFromPrivate } from '../../src/client/utils/ed25519';
 import { buildMixinOneSafePaymentUri, buildSafeTransactionRecipient, getRecipientForStorage } from '../../src/client/utils/safe';
 import { attachInvoiceEntry, getInvoiceString, MixinInvoiceVersion, newMixinInvoice, parseMixinInvoice } from '../../src/client/utils/invoice';
 import keystore from '../keystore';
@@ -270,10 +280,66 @@ describe('Tests for utils', () => {
     expect(e2.hash_references[0]).toEqual(ref2);
   });
 
+  // Ported from mixin/common/address_test.go (TestVanishAddress, TestAddressDerivationAndSerialization)
+  // and mixin/common/coverage_test.go (TestAddressAndMintParsingEdges)
   test('tests for mainnet address', () => {
-    const addr = getMainnetAddressFromSeed(Buffer.alloc(64).fill(1));
-    expect(addr).toEqual('XINSwYaJPnKiwBWqXm4i3e3My9GKguReMRyB1sRSexeHcQ7V66RWsicAiR2dokcQ5kiJsfY5QbEjTcqRQRCxkEyENBaz4AeB');
-    expect(getPublicFromMainnetAddress(addr)?.byteLength).toBe(64);
+    // Vanish zero seed produces identity spend key and must fail.
+    expect(() => getMainnetAddressFromSeed(Buffer.alloc(64, 0))).toThrow();
+
+    const sa = 'XINSwYaJPnKiwBWqXm4i3e3My9GKguReMRyB1sRSexeHcQ7V66RWsicAiR2dokcQ5kiJsfY5QbEjTcqRQRCxkEyENBaz4AeB';
+    const addr = getMainnetAddressFromSeed(Buffer.alloc(64, 1));
+    expect(addr).toEqual(sa);
+    const pub1 = getPublicFromMainnetAddress(addr);
+    expect(pub1?.byteLength).toBe(64);
+    expect(getMainnetAddressFromPublic(pub1!)).toBe(sa);
+
+    // Deterministic derivation vector: seed = [1, 2, ..., 64]
+    const seed = Buffer.from(Array.from({ length: 64 }, (_, i) => i + 1));
+    const expectedAddr = 'XIN8AJMgQUD11jZYN9ggbQDqkmozrha3zPEZxEkKxVFBufZpEVMtrR6PjtmgtNAH6jrg8dTUQFb9waqqw9euU7Ea8AC6DEu8';
+    const hash1 = newHash(seed);
+    const hash2 = newHash(hash1);
+    const privSpend = newKeyFromSeed(seed);
+    const privView = newKeyFromSeed(Buffer.concat([hash1, hash2]));
+    const pubSpend = publicFromPrivate(privSpend);
+    const pubView = publicFromPrivate(privView);
+
+    expect(getMainnetAddressFromSeed(seed)).toBe(expectedAddr);
+    expect(privSpend.toString('hex')).toBe('c91e0907d114fd83c1edc396490bb2dafa43c19815b0354e70dc80c317c3cb0a');
+    expect(privView.toString('hex')).toBe('8665767180c62fa337b2ff051e0387af66f6feb46acacb82884b062f1fd5ed0b');
+    expect(pubSpend.toString('hex')).toBe('36bb0e309e7e9a82f1527df2c6b0e48181589097fe90c1282c558207ea27ce66');
+    expect(pubView.toString('hex')).toBe('af8f69545b784e71de5e0a0261cb107aea99e9d7fe0df35537899cd9f05ea644');
+    expect(newHash(Buffer.concat([pubSpend, pubView])).toString('hex')).toBe('013ada6acca01c3ba1fce30afa922a029bb224d4ab158127428b9e85c7175c32');
+
+    const decodedPub = getPublicFromMainnetAddress(expectedAddr);
+    expect(decodedPub).toEqual(Buffer.concat([pubSpend, pubView]));
+    expect(getMainnetAddressFromPublic(decodedPub!)).toBe(expectedAddr);
+
+    // Invalid checksum, prefix, format, and empty input
+    expect(getPublicFromMainnetAddress(`${expectedAddr.slice(0, 95)}7`)).toBeUndefined();
+    expect(getPublicFromMainnetAddress('')).toBeUndefined();
+    expect(getPublicFromMainnetAddress('ABC')).toBeUndefined();
+    expect(getPublicFromMainnetAddress('XIN1')).toBeUndefined();
+
+    // Valid checksum but invalid Ed25519 prime-order spend/view public keys (all-zero torsion point & identity point)
+    const badSpend = getMainnetAddressFromPublic(Buffer.concat([Buffer.alloc(32, 0), pubView]));
+    const badView = getMainnetAddressFromPublic(Buffer.concat([pubSpend, Buffer.alloc(32, 0)]));
+    const identityKey = Buffer.alloc(32, 0);
+    identityKey[0] = 1;
+    const identitySpend = getMainnetAddressFromPublic(Buffer.concat([identityKey, pubView]));
+    expect(getPublicFromMainnetAddress(badSpend)).toBeUndefined();
+    expect(getPublicFromMainnetAddress(badView)).toBeUndefined();
+    expect(getPublicFromMainnetAddress(identitySpend)).toBeUndefined();
+  });
+
+  // Ported from bot-api-go-client/core_regression_test.go (TestMixAddressRejectsMalformedPayloads)
+  test('rejects malformed MIX address buffers and strings', () => {
+    expect(parseMixAddressBuffer(Buffer.alloc(0))).toBeUndefined();
+    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 0, 1]), Buffer.alloc(16)]))).toBeUndefined();
+    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion + 1, 1, 1]), Buffer.alloc(16)]))).toBeUndefined();
+    expect(parseMixAddressBuffer(Buffer.from([MixAddressVersion, 1, 0]))).toBeUndefined();
+    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 1, 65]), Buffer.alloc(65 * 16)]))).toBeUndefined();
+    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 1, 2]), Buffer.alloc(16)]))).toBeUndefined();
+    expect(parseMixAddress('invalid')).toBeUndefined();
   });
 
   test('accepts max-size 64-member mainnet MIX address and rejects oversized addresses before base58 decode', () => {

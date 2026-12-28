@@ -1,7 +1,7 @@
 import BigNumber from 'bignumber.js';
 import type { InvoiceEntry, MixinInvoice } from '../types';
 import Encoder from './encoder';
-import { getMixAddressBuffer, getMixAddressStringFromBuffer, parseMixAddress } from './address';
+import { getMixAddressBuffer, parseMixAddress, parseMixAddressBuffer } from './address';
 import { newHash } from './uniq';
 import { base64RawURLDecode, base64RawURLEncode } from './base64';
 import { Decoder } from './decoder';
@@ -11,6 +11,7 @@ import { XINAssetID } from '../../constant';
 
 export const MixinInvoicePrefix = 'MIN';
 export const MixinInvoiceVersion = 0;
+export const MixinInvoiceRecipientMaxLength = 1024;
 
 export const parseMixinInvoice = (s: string) => {
   try {
@@ -24,22 +25,33 @@ export const parseMixinInvoice = (s: string) => {
     const checksum = newHash(msg);
     if (!checksum.subarray(0, 4).equals(Buffer.from(data.subarray(data.length - 4)))) return undefined;
 
-    const dec = new Decoder(data);
+    const dec = new Decoder(payload);
     const version = dec.readByte();
     if (version !== MixinInvoiceVersion) return undefined;
     const rl = dec.readInt();
+    if (rl === 0 || rl > MixinInvoiceRecipientMaxLength || rl > dec.buf.length) return undefined;
     const rb = dec.readSubarray(rl);
-    const recipient = getMixAddressStringFromBuffer(rb);
-    const mi = newMixinInvoice(recipient);
-    if (!mi) return undefined;
+    const recipient = parseMixAddressBuffer(rb);
+    if (!recipient) return undefined;
+    const mi: MixinInvoice = {
+      version: MixinInvoiceVersion,
+      recipient,
+      entries: [],
+    };
 
     const el = dec.readByte();
+    if (el > 128) return undefined;
     for (let i = 0; i < el; i++) {
+      if (dec.buf.length < 32) return undefined;
       const trace_id = dec.readUUID();
       const asset_id = dec.readUUID();
-      const amount = dec.readBytesBuffer().toString();
-      const el = dec.readInt();
-      const extra = dec.readSubarray(el);
+      const amountLength = dec.readByte();
+      if (amountLength > 128 || amountLength > dec.buf.length) return undefined;
+      const amount = dec.readSubarray(amountLength).toString();
+      parseInteger(amount);
+      const extraLength = dec.readInt();
+      if (extraLength > dec.buf.length) return undefined;
+      const extra = dec.readSubarray(extraLength);
       const entry: InvoiceEntry = {
         trace_id,
         asset_id,
@@ -48,14 +60,16 @@ export const parseMixinInvoice = (s: string) => {
         index_references: [],
         hash_references: [],
       };
-      const rl = dec.readByte();
-      for (let j = 0; j < rl; j++) {
+      const refCount = dec.readByte();
+      if (refCount > ReferencesCountLimit) return undefined;
+      for (let j = 0; j < refCount; j++) {
         const flag = dec.readByte();
         if (flag === 1) {
           const ref = dec.readByte();
           if (ref >= mi.entries.length) return undefined;
           entry.index_references.push(ref);
         } else if (flag === 0) {
+          if (dec.buf.length < 32) return undefined;
           const hash = dec.readSubarray(32).toString('hex');
           entry.hash_references.push(hash);
         } else return undefined;
@@ -117,14 +131,14 @@ export const getInvoiceBuffer = (invoice: MixinInvoice) => {
   const enc = new Encoder(Buffer.from([invoice.version]));
 
   const r = getMixAddressBuffer(invoice.recipient);
-  if (r.byteLength > 1024) {
+  if (r.byteLength > MixinInvoiceRecipientMaxLength) {
     throw new Error(`invalid recipient length: ${r.byteLength}`);
   }
   enc.writeUint16(r.byteLength);
   enc.write(r);
 
   if (invoice.entries.length > 128) {
-    throw new Error(`invalid count of entries: ${r.byteLength}`);
+    throw new Error(`invalid count of entries: ${invoice.entries.length}`);
   }
   enc.write(Buffer.from([invoice.entries.length]));
 

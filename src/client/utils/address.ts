@@ -2,7 +2,7 @@ import bs58 from 'bs58';
 import { stringify, parse } from 'uuid';
 import type { MixAddress } from '../types';
 import { newHash } from './uniq';
-import { newKeyFromSeed, publicFromPrivate } from './ed25519';
+import { checkPublicKey, newKeyFromSeed, publicFromPrivate } from './ed25519';
 
 export const MainAddressPrefix = 'XIN';
 export const MixAddressPrefix = 'MIX';
@@ -26,6 +26,7 @@ export const getPublicFromMainnetAddress = (address: string) => {
     const msg = Buffer.concat([Buffer.from(MainAddressPrefix), Buffer.from(payload)]);
     const checksum = newHash(msg);
     if (!checksum.subarray(0, 4).equals(Buffer.from(data.subarray(data.length - 4)))) return undefined;
+    if (!checkPublicKey(payload.subarray(0, 32)) || !checkPublicKey(payload.subarray(32, 64))) return undefined;
     return Buffer.from(payload);
   } catch {
     return undefined;
@@ -49,6 +50,48 @@ export const getMainnetAddressFromSeed = (seed: Buffer) => {
   return getMainnetAddressFromPublic(pub);
 };
 
+export const parseMixAddressBuffer = (payload: Buffer | Uint8Array): MixAddress | undefined => {
+  if (payload.length < 3 + 16 || payload.length > 3 + 64 * 64) {
+    return undefined;
+  }
+
+  const version = payload.at(0);
+  const threshold = payload.at(1);
+  const total = payload.at(2);
+  if (version !== MixAddressVersion) return undefined;
+  if (!threshold || !total || total > 64) return undefined;
+
+  const memberData = payload.subarray(3);
+  const members: string[] = [];
+  if (memberData.length === total * 16) {
+    for (let i = 0; i < total; i++) {
+      const id = stringify(memberData, 16 * i);
+      members.push(id);
+    }
+    return {
+      version,
+      uuidMembers: members,
+      xinMembers: [],
+      threshold,
+    };
+  }
+  if (memberData.length === total * 64) {
+    for (let i = 0; i < total; i++) {
+      const pub = memberData.subarray(64 * i, 64 * (i + 1));
+      const addr = getMainnetAddressFromPublic(Buffer.from(pub));
+      members.push(addr);
+    }
+    return {
+      version,
+      uuidMembers: [],
+      xinMembers: members,
+      threshold,
+    };
+  }
+
+  return undefined;
+};
+
 export const parseMixAddress = (address: string): MixAddress | undefined => {
   try {
     if (!address.startsWith(MixAddressPrefix)) return undefined;
@@ -66,41 +109,7 @@ export const parseMixAddress = (address: string): MixAddress | undefined => {
     const checksum = newHash(msg);
     if (!checksum.subarray(0, 4).equals(Buffer.from(data.subarray(data.length - 4)))) return undefined;
 
-    const version = data.at(0);
-    const threshold = data.at(1);
-    const total = data.at(2);
-    if (version !== 2) return undefined;
-    if (!threshold || !total || total > 64) return undefined;
-
-    const memberData = payload.subarray(3);
-    const members: string[] = [];
-    if (memberData.length === total * 16) {
-      for (let i = 0; i < total; i++) {
-        const id = stringify(memberData, 16 * i);
-        members.push(id);
-      }
-      return {
-        version,
-        uuidMembers: members,
-        xinMembers: [],
-        threshold,
-      };
-    }
-    if (memberData.length === total * 64) {
-      for (let i = 0; i < total; i++) {
-        const pub = memberData.subarray(64 * i, 64 * (i + 1));
-        const addr = getMainnetAddressFromPublic(Buffer.from(pub));
-        members.push(addr);
-      }
-      return {
-        version,
-        uuidMembers: [],
-        xinMembers: members,
-        threshold,
-      };
-    }
-
-    return undefined;
+    return parseMixAddressBuffer(payload);
   } catch {
     return undefined;
   }
