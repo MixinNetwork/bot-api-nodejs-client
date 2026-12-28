@@ -41,6 +41,8 @@ export interface BlazeOptions {
   userAgent?: string;
   /** whether to sync ack */
   syncAck?: boolean;
+  /** Optional callback invoked when decoding or handling an inbound Blaze frame fails. */
+  onError?: (error: unknown) => void;
 }
 
 export interface BlazeHandler {
@@ -55,4 +57,5 @@ export interface BlazeMessage {
   action: string;
   params?: { [key: string]: any };
   data?: MessageType;
+  error?: Record<string, unknown>;
 }

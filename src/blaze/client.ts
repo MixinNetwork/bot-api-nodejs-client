@@ -4,56 +4,112 @@ import type Keystore from '../client/types/keystore';
 import type { BlazeOptions, BlazeHandler } from './type';
 import { websocket, sendRaw } from './utils';
 
+export interface BlazeSession {
+  ws?: WebSocket;
+  pingTimeout?: ReturnType<typeof setTimeout>;
+}
+
 export const BlazeKeystoreClient = (keystore: Keystore, wsOptions: BlazeOptions | undefined) => {
   const url = 'wss://blaze.mixin.one';
+  let activeSession: BlazeSession | undefined;
 
-  let ws: WebSocket | undefined;
-  let pingTimeout: ReturnType<typeof setTimeout> | undefined;
-
-  const terminate = () => {
-    clearTimeout(Number(pingTimeout));
-    if (!ws) return;
-    ws.terminate();
-    ws = undefined;
+  const clearHeartbeat = (session: BlazeSession) => {
+    clearTimeout(session.pingTimeout);
+    session.pingTimeout = undefined;
   };
 
-  const heartbeat = () => {
-    clearTimeout(Number(pingTimeout));
-    pingTimeout = setTimeout(terminate, 1000 * 30);
+  const notifyError = (error: unknown) => {
+    if (!wsOptions?.onError) return;
+    try {
+      wsOptions.onError(error);
+    } catch {
+      // Ignore errors from user-provided error callbacks to avoid unhandled rejections.
+    }
   };
 
-  const loopBlaze = (h: BlazeHandler) => {
-    if (ws) return;
-    ws = websocket(keystore, url, h, wsOptions);
-    heartbeat();
+  const terminateSessionSocket = (session: BlazeSession, targetSocket?: WebSocket) => {
+    const socket = targetSocket ?? session.ws;
+    if (!targetSocket || session.ws === socket) clearHeartbeat(session);
+    if (!socket) return;
+    socket.onmessage = null;
+    if (session.ws === socket) session.ws = undefined;
+    socket.terminate();
+  };
 
-    ws.on('ping', heartbeat);
+  const connect = (session: BlazeSession, h: BlazeHandler) => {
+    if (activeSession !== session || session.ws) return;
 
-    ws.onopen = () => {
-      heartbeat();
-      if (ws) sendRaw(ws, { id: uuid(), action: 'LIST_PENDING_MESSAGES' });
+    const socket = websocket(keystore, url, h, wsOptions);
+    session.ws = socket;
+
+    const isCurrent = () => activeSession === session && session.ws === socket;
+    const dropSocket = () => terminateSessionSocket(session, socket);
+    const resetHeartbeat = () => {
+      if (!isCurrent()) return;
+      clearHeartbeat(session);
+      session.pingTimeout = setTimeout(() => {
+        if (isCurrent()) dropSocket();
+      }, 1000 * 30);
     };
 
-    ws.onclose = () => {
-      terminate();
-      loopBlaze(h);
+    socket.onerror = e => {
+      if (isCurrent() && e.message === 'Opening handshake has timed out') dropSocket();
     };
 
-    ws.onerror = e => {
-      if (e.message !== 'Opening handshake has timed out') return;
-      terminate();
+    socket.onopen = () => {
+      if (!isCurrent()) {
+        dropSocket();
+        return;
+      }
+      resetHeartbeat();
+      sendRaw(socket, { id: uuid(), action: 'LIST_PENDING_MESSAGES' });
     };
+
+    socket.onclose = () => {
+      socket.onmessage = null;
+      socket.removeListener?.('ping', resetHeartbeat);
+      if (session.ws === socket) {
+        clearHeartbeat(session);
+        session.ws = undefined;
+      }
+      if (activeSession !== session) return;
+      try {
+        connect(session, h);
+      } catch (error) {
+        if (activeSession === session) {
+          activeSession = undefined;
+          terminateSessionSocket(session);
+        }
+        notifyError(error);
+      }
+    };
+
+    resetHeartbeat();
+    socket.on?.('ping', resetHeartbeat);
   };
 
   return {
     loop: (h: BlazeHandler) => {
-      if (ws) throw new Error('Blaze is already running');
+      if (activeSession) throw new Error('Blaze is already running');
       if (!h.onMessage) throw new Error('OnMessage not set');
-      loopBlaze(h);
+      const session: BlazeSession = {};
+      activeSession = session;
+      try {
+        connect(session, h);
+      } catch (error) {
+        if (activeSession === session) {
+          activeSession = undefined;
+          terminateSessionSocket(session);
+        }
+        throw error;
+      }
     },
     stopLoop: () => {
-      terminate();
+      const session = activeSession;
+      activeSession = undefined;
+      if (!session) return;
+      terminateSessionSocket(session);
     },
-    getWebSocket: () => ws,
+    getWebSocket: () => activeSession?.ws,
   };
 };
