@@ -2,18 +2,20 @@ import { validate } from 'uuid';
 
 const HASH_PATTERN = /^[0-9a-fA-F]{64}$/;
 
+export const isHash = (value: unknown): value is string => typeof value === 'string' && HASH_PATTERN.test(value);
+
 export const uuidParam = (value: string, name: string) => {
   if (!validate(value)) throw new Error(`invalid ${name} id`);
   return value;
 };
 
 export const hashParam = (value: string) => {
-  if (typeof value !== 'string' || !HASH_PATTERN.test(value)) throw new Error('invalid hash');
+  if (!isHash(value)) throw new Error('invalid hash');
   return value;
 };
 
 export const uuidOrHashParam = (value: string, name: string) => {
-  if (validate(value) || (typeof value === 'string' && HASH_PATTERN.test(value))) return value;
+  if (validate(value) || isHash(value)) return value;
   throw new Error(`invalid ${name} id`);
 };
 

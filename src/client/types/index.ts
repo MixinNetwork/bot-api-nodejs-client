@@ -3,7 +3,7 @@ export * from './app';
 export * from './asset';
 export * from './attachment';
 export * from './circle';
-export * from './client';
+export type { GenericRequestConfig, HTTPConfig, RequestClient, RequestConfig } from './client';
 export * from './code';
 export * from './collectible';
 export * from './conversation';

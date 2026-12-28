@@ -27,6 +27,7 @@ export interface NetworkChainResponse {
 
 // for GET /network/assets/:id only
 export interface NetworkAssetResponse extends AssetCommonResponse {
+  kernel_asset_id: string;
   amount: string;
   fee: string;
   snapshots_count: number;

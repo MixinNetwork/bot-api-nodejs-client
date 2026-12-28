@@ -1,10 +1,13 @@
 import { ResponseError } from '../../src/client/error';
 
-describe('Tests for ResponseError', () => {
-  test('Test response error', () => {
-    const id = '0f321425-ab1d-4a41-a177-efaa08160df5';
-    const err = new ResponseError(100, 'description', 201, { reason: 'invalid' }, id, '');
-    expect(err.code).toEqual(100);
-    expect(err.requestId).toMatch(id);
+describe('ResponseError', () => {
+  test('preserves the API error and request ID and formats the details as JSON', () => {
+    const extra = { path: '/safe/outputs' };
+    const originalError = { description: 'Invalid <amount>' };
+    const err = new ResponseError(100, 'invalid', 400, extra, 'request-id', originalError);
+
+    expect(err).toMatchObject({ code: 100, requestId: 'request-id', extra, originalError });
+    expect(err.message).toContain('extra: {"path":"/safe/outputs"}');
+    expect(err.message).toContain('originalError: {"description":"Invalid <amount>"}');
   });
 });

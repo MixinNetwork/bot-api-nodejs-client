@@ -1,7 +1,7 @@
 import type { AxiosInstance } from 'axios';
 import type Keystore from './types/keystore';
 import type { HTTPConfig, RequestClient } from './types';
-import { createAxiosClient, createRequestClient } from './utils';
+import { createAxiosClient, createRequestClient } from './utils/client';
 import { AddressKeystoreClient } from './address';
 import { AppKeystoreClient } from './app';
 import { AssetKeystoreClient } from './asset';

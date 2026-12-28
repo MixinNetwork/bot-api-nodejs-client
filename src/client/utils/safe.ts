@@ -1,21 +1,30 @@
 import { validate, v4 } from 'uuid';
 import BigNumber from 'bignumber.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
+import { XINAssetID } from '../../constant';
 import type { Input, Output, GhostKey, PaymentParams, SafeTransaction, SafeTransactionRecipient, SafeUtxoOutput, MixAddress } from '../types';
 import { Encoder, magic } from './encoder';
 import { Decoder } from './decoder';
+import { formatUnits, IntegerPrecision, parseInteger } from './amount';
 import { base64RawURLEncode } from './base64';
 import { TIPBodyForSequencerRegister } from './tip';
 import { getPublicFromMainnetAddress, buildMixAddress, parseMixAddress, getMainnetAddressFromSeed, MainAddressPrefix } from './address';
 import { encodeScript } from './multisigs';
+import { hashParam } from './path';
 import { blake3Hash, newHash, sha512Hash } from './uniq';
 import { edwards25519 as ed } from './ed25519';
 
+export const InputIndexLimit = 1024;
 export const ReferencesCountLimit = 16;
 export const ExtraSizeGeneralLimit = 256;
 export const ExtraSizeStorageCapacity = 1024 * 1024 * 4;
 export const ExtraSizeStorageStep = 1024;
 export const ExtraStoragePriceStep = '0.0001';
+
+// The kernel's crypto.Sha256Hash uses SHA3-256 for asset IDs.
+const XINAssetHash = newHash(Buffer.from(XINAssetID)).toString('hex');
+const XINAssetCapacity = '750000';
+const StorageThreshold = 64;
 
 export const TxVersionHashSignature = 0x05;
 export const OutputTypeScript = 0x00;
@@ -92,8 +101,15 @@ export const deriveGhostPublicKey = (r: Buffer, A: Buffer, B: Buffer, index: num
   return Buffer.from(p4.toBytes());
 };
 
+const transactionUnits = (amount: string) => {
+  const units = parseInteger(amount);
+  if (units.isZero()) throw new Error('invalid transaction amount: must be at least one base unit');
+  return units;
+};
+
 export const getUnspentOutputsForRecipients = (outputs: SafeUtxoOutput[], rs: SafeTransactionRecipient[], options: { includeInscriptions?: boolean } = {}) => {
-  const totalOutput = rs.reduce((prev, cur) => prev.plus(BigNumber(cur.amount)), BigNumber('0'));
+  // The kernel encodes each amount separately, so truncate each one before summing.
+  const totalOutput = rs.reduce((prev, cur) => prev.plus(transactionUnits(cur.amount)), BigNumber('0'));
 
   let totalInput = BigNumber('0');
   const utxos: SafeUtxoOutput[] = [];
@@ -101,12 +117,12 @@ export const getUnspentOutputsForRecipients = (outputs: SafeUtxoOutput[], rs: Sa
     if (o.state !== 'unspent') continue;
     if (!options.includeInscriptions && o.inscription_hash) continue;
     utxos.push(o);
-    totalInput = totalInput.plus(BigNumber(o.amount));
-    if (totalInput.minus(totalOutput).isNegative()) continue;
+    totalInput = totalInput.plus(transactionUnits(o.amount));
+    if (totalInput.isLessThan(totalOutput)) continue;
 
     return {
       utxos,
-      change: totalInput.minus(totalOutput),
+      change: formatUnits(totalInput.minus(totalOutput), IntegerPrecision),
     };
   }
   throw new Error('insufficient total input outputs');
@@ -224,6 +240,22 @@ export const decodeSafeTransaction = (raw: string): SafeTransaction => {
   };
 };
 
+const checkStorageCapacity = (extra: Buffer) => {
+  if (extra.byteLength > ExtraSizeStorageCapacity) throw new Error('extra data is too long');
+};
+
+// The kernel credits a full KiB per paid step on the largest eligible storage output.
+const hasStoragePayment = (asset: string, outputs: Output[], bytes: number) => {
+  if (asset !== XINAssetHash) return false;
+  const script = encodeScript(StorageThreshold);
+  let paid = BigNumber(0);
+  for (const output of outputs) {
+    if (output.keys.length === 1 && output.script === script) paid = BigNumber.max(paid, output.amount);
+  }
+  const required = BigNumber(ExtraStoragePriceStep).times(Math.ceil(bytes / ExtraSizeStorageStep));
+  return paid.lte(XINAssetCapacity) && paid.gte(required);
+};
+
 export const buildSafeTransaction = (
   utxos: SafeUtxoOutput[],
   rs: SafeTransactionRecipient[],
@@ -233,27 +265,31 @@ export const buildSafeTransaction = (
 ): SafeTransaction => {
   if (utxos.length === 0) throw new Error('empty inputs');
   if (rs.length === 0) throw new Error('empty recipients');
-  if (extra.byteLength > ExtraSizeGeneralLimit) {
-    const r = rs[0];
-    const amount = estimateStorageCost(extra);
-    if (extra.byteLength > ExtraSizeStorageCapacity || 'destination' in r || amount.comparedTo(r.amount) === 1) throw new Error('extra data is too long');
-  }
+  if (references.length > ReferencesCountLimit) throw new Error(`too many references ${references.length}`);
+  const normalizedReferences = references.map(r => hashParam(r).toLowerCase());
+  const amounts = rs.map(r => formatUnits(transactionUnits(r.amount), IntegerPrecision).toFixed());
+  checkStorageCapacity(extra);
 
   let asset = '';
   const inputs: Input[] = [];
   utxos.forEach(o => {
-    if (!asset) asset = o.asset;
-    if (o.asset !== asset) throw new Error('inconsistent asset in outputs');
-    inputs.push({ hash: o.transaction_hash, index: o.output_index });
+    if (!o.kernel_asset_id) throw new Error('missing kernel_asset_id in output');
+    const inputAsset = hashParam(o.kernel_asset_id).toLowerCase();
+    if (asset && inputAsset !== asset) throw new Error('inconsistent asset in outputs');
+    asset = inputAsset;
+    const hash = hashParam(o.transaction_hash).toLowerCase();
+    if (!Number.isInteger(o.output_index) || o.output_index < 0 || o.output_index > InputIndexLimit) throw new Error(`invalid input index ${o.output_index}`);
+    inputs.push({ hash, index: o.output_index });
   });
 
   const outputs: Output[] = [];
   for (let i = 0; i < rs.length; i++) {
     const r = rs[i];
     if ('destination' in r) {
+      if (!r.destination) throw new Error('invalid withdrawal destination');
       outputs.push({
         type: OutputTypeWithdrawalSubmit,
-        amount: r.amount,
+        amount: amounts[i],
         withdrawal: {
           address: r.destination,
           tag: r.tag ?? '',
@@ -262,17 +298,28 @@ export const buildSafeTransaction = (
       });
       continue;
     }
+    if (!r.mixAddress) throw new Error('missing address for recipient');
+    const memberCount = r.mixAddress.uuidMembers.length + r.mixAddress.xinMembers.length;
     const ghost = gs[i];
-    if (!ghost) throw new Error('invalid ghost key for normal outptus');
+    if (!ghost || memberCount === 0 || !Array.isArray(ghost.keys) || ghost.keys.length !== memberCount) throw new Error('invalid ghost key for normal outputs');
+    const mask = hashParam(ghost.mask).toLowerCase();
+    if (!ed.checkPublicKey(Buffer.from(mask, 'hex'))) throw new Error('invalid ghost mask');
+    const keys = ghost.keys.map((k, j) => {
+      const key = hashParam(k).toLowerCase();
+      if (!ed.checkPublicKey(Buffer.from(key, 'hex'))) throw new Error(`invalid ghost key at index ${j}`);
+      return key;
+    });
 
     outputs.push({
       type: OutputTypeScript,
-      amount: r.amount,
-      keys: ghost.keys,
-      mask: ghost.mask,
+      amount: amounts[i],
+      keys,
+      mask,
       script: encodeScript(r.mixAddress.threshold),
     });
   }
+
+  if (extra.byteLength > ExtraSizeGeneralLimit && !hasStoragePayment(asset, outputs, extra.byteLength)) throw new Error('extra data is too long');
 
   return {
     version: TxVersionHashSignature,
@@ -280,7 +327,7 @@ export const buildSafeTransaction = (
     extra,
     inputs,
     outputs,
-    references,
+    references: normalizedReferences,
     signatureMap: [],
   };
 };
@@ -308,9 +355,10 @@ export const signSafeTransaction = (tx: SafeTransaction, views: string[], privat
 };
 
 export const estimateStorageCost = (extra: Buffer) => {
-  const unit = BigNumber(ExtraStoragePriceStep);
-  const step = BigNumber(extra.byteLength).dividedToIntegerBy(ExtraSizeStorageStep).plus(1);
-  return unit.times(step);
+  checkStorageCapacity(extra);
+  // Go's EstimateStorageCost includes an additional step at exact KiB boundaries.
+  const steps = Math.floor(extra.byteLength / ExtraSizeStorageStep) + 1;
+  return BigNumber(ExtraStoragePriceStep).times(steps);
 };
 
 export const getRecipientForStorage = (extra: Buffer) => {
@@ -320,7 +368,7 @@ export const getRecipientForStorage = (extra: Buffer) => {
     version: 2,
     xinMembers: [addr],
     uuidMembers: [],
-    threshold: 64,
+    threshold: StorageThreshold,
   } as MixAddress;
   return {
     amount,

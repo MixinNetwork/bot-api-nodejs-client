@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse } from 'axios';
+import type { AxiosInstance, AxiosResponse } from 'axios';
 import axiosRetry, { isIdempotentRequestError } from 'axios-retry';
 import { v4 as uuid } from 'uuid';
 import isRetryAllowed from 'is-retry-allowed';
@@ -25,16 +25,12 @@ export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance 
     ...config,
     headers: {
       ...(!isBrowser && !hasHeaderUserAgent ? { 'User-Agent': DEFAULT_USER_AGENT } : {}),
-      post: { 'Content-Type': 'application/json' },
-      put: { 'Content-Type': 'application/json' },
-      patch: { 'Content-Type': 'application/json' },
       ...(config?.headers ?? {}),
       ...(config?.userAgent !== undefined ? { 'User-Agent': config.userAgent } : {}),
     },
   });
 
-  ins.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-    const { method, data } = config;
+  ins.interceptors.request.use(config => {
     // Check before URL normalization, both before and after query parameters are added.
     validatePath(axios.getUri({ ...config, params: null }));
     const uri = axios.getUri(config);
@@ -43,19 +39,32 @@ export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance 
     const { origin, pathname, search } = new URL(uri);
     if (origin !== API_ORIGIN) throw new Error(`Invalid API origin: requests must target ${API_ORIGIN}`);
     const url = pathname + search;
+    // The Node adapter appends params after URL parsing, which can leave apostrophes unescaped.
+    // Send the normalized URI directly so the adapter and retries cannot serialize params again.
+    if (config.params != null) {
+      config.baseURL = '';
+      config.url = origin + url;
+      config.params = null;
+    }
 
+    const { headers, data } = config;
+    headers.setContentType('application/json', true);
+    // Strings are already serialized, including the body reused by axios-retry.
+    if (data !== undefined && typeof data !== 'string') config.data = JSON.stringify(data);
+
+    // Send the exact text signed here, without a second Axios transformation.
+    config.transformRequest = [];
     const requestID = uuid();
-    config.headers['X-Request-Id'] = requestID;
-    const token = signAccessToken(method, url, data, requestID, keystore);
+    const token = signAccessToken(config.method, url, config.data ?? '', requestID, keystore);
     if (!token) throw new Error('Invalid keystore: unable to sign API request');
-    config.headers.set('Authorization', `Bearer ${token}`, true);
-
+    headers.set('X-Request-Id', requestID, true);
+    headers.set('Authorization', `Bearer ${token}`, true);
     return config;
   });
 
   ins.interceptors.response.use(async (res: AxiosResponse) => {
     const { data, error } = res.data;
-    if (error) throw new ResponseError(error.code, error.description, error.status, error.extra, res.config.headers['X-Request-Id'], error);
+    if (error) throw new ResponseError(error.code, error.description, error.status, error.extra, res.config.headers.get('X-Request-Id')?.toString(), error);
     return data;
   });
 

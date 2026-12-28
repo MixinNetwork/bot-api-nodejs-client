@@ -1,10 +1,10 @@
-import serialize from 'serialize-javascript';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { validate } from 'uuid';
 import type { Keystore, SessionKeystore, OAuthKeystore } from '../types/keystore';
 import { base64RawURLEncode } from './base64';
 import { sha256Hash } from './uniq';
 import { getKeyPair, getRandomBytes } from './ed25519';
+import { isHash } from './path';
 
 export const getED25519KeyPair = () => getKeyPair();
 
@@ -16,8 +16,9 @@ export const getChallenge = () => {
 };
 
 export const signToken = (payload: Object, private_key: string): string => {
-  const header = base64RawURLEncode(serialize({ alg: 'EdDSA', typ: 'JWT' }));
-  const payloadStr = base64RawURLEncode(serialize(payload));
+  if (!isHash(private_key)) throw new Error('invalid ed25519 private key');
+  const header = base64RawURLEncode(JSON.stringify({ alg: 'EdDSA', typ: 'JWT' }));
+  const payloadStr = base64RawURLEncode(JSON.stringify(payload));
   const result = [header, payloadStr];
 
   const signData = ed25519.sign(new Uint8Array(Buffer.from(result.join('.'))), Buffer.from(private_key, 'hex'));
@@ -26,34 +27,26 @@ export const signToken = (payload: Object, private_key: string): string => {
   return result.join('.');
 };
 
-/**
- * sign an authentication token
- * sig: sha256(method + uri + params)
- */
-export const signAuthenticationToken = (methodRaw: string | undefined, uri: string, params: Object | string, requestID: string, keystore: SessionKeystore) => {
-  if (keystore.session_id && !validate(keystore.session_id)) return '';
-
-  let method = 'GET';
-  if (methodRaw) method = methodRaw.toLocaleUpperCase();
-
-  let data: string = '';
-  if (typeof params === 'object') {
-    data = serialize(params, { unsafe: true });
-  } else if (typeof params === 'string') {
-    data = params;
-  }
-
+const requestClaims = (method: string | undefined, uri: string, params: Object | string) => {
+  // HTTP supplies the serialized body. Public signing helpers also accept JSON objects.
+  const body = typeof params === 'string' ? params : (JSON.stringify(params) ?? '');
   const iat = Math.floor(Date.now() / 1000);
-  const exp = iat + 300;
-  const sha256 = sha256Hash(Buffer.from(method + uri + data)).toString('hex');
+  return {
+    iat,
+    exp: iat + 300,
+    sig: sha256Hash(Buffer.from((method || 'GET').toUpperCase() + uri + body)).toString('hex'),
+  };
+};
+
+export const signAuthenticationToken = (methodRaw: string | undefined, uri: string, params: Object | string, requestID: string, keystore: SessionKeystore) => {
+  if (!keystore || !validate(keystore.app_id) || !isHash(keystore.session_private_key) || !validate(requestID)) return '';
+  if (keystore.session_id && !validate(keystore.session_id)) return '';
 
   const payload = {
     uid: keystore.app_id,
     sid: keystore.session_id ?? '',
-    iat,
-    exp,
     jti: requestID,
-    sig: sha256,
+    ...requestClaims(methodRaw, uri, params),
     scp: 'FULL',
   };
 
@@ -67,29 +60,23 @@ export const signAuthenticationToken = (methodRaw: string | undefined, uri: stri
  * scope should be oauth returned
  */
 export const signOauthAccessToken = (methodRaw: string | undefined, uri: string, params: Object | string, requestID: string, keystore: OAuthKeystore) => {
-  if (!keystore.scope) return '';
-
-  let method = 'GET';
-  if (methodRaw) method = methodRaw.toLocaleUpperCase();
-
-  let data: string = '';
-  if (typeof params === 'object') {
-    data = serialize(params, { unsafe: true });
-  } else if (typeof params === 'string') {
-    data = params;
+  if (
+    !keystore ||
+    !validate(keystore.app_id) ||
+    typeof keystore.authorization_id !== 'string' ||
+    !keystore.authorization_id ||
+    !keystore.scope ||
+    !isHash(keystore.session_private_key) ||
+    !validate(requestID)
+  ) {
+    return '';
   }
-
-  const iat = Math.floor(Date.now() / 1000);
-  const exp = iat + 300;
-  const sha256 = sha256Hash(Buffer.from(method + uri + data)).toString('hex');
 
   const payload = {
     iss: keystore.app_id,
     aid: keystore.authorization_id,
-    iat,
-    exp,
     jti: requestID,
-    sig: sha256,
+    ...requestClaims(methodRaw, uri, params),
     scp: keystore.scope,
   };
 
@@ -97,11 +84,7 @@ export const signOauthAccessToken = (methodRaw: string | undefined, uri: string,
 };
 
 export const signAccessToken = (methodRaw: string | undefined, uri: string, params: Object | string, requestID: string, keystore: Keystore) => {
-  if (!keystore || !keystore.app_id || !keystore.session_private_key) return '';
-  if (!validate(keystore.app_id)) return '';
-
-  const privateKey = Buffer.from(keystore.session_private_key, 'hex');
-  if (privateKey.byteLength !== 32) return '';
+  if (!keystore) return '';
 
   if ('authorization_id' in keystore) {
     return signOauthAccessToken(methodRaw, uri, params, requestID, keystore);

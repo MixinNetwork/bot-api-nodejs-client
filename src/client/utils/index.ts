@@ -2,7 +2,6 @@ export * from './address';
 export * from './amount';
 export * from './auth';
 export * from './base64';
-export * from './client';
 export * from './computer';
 export * from './decoder';
 export * from './ed25519';

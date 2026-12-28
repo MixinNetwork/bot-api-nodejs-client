@@ -1,25 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import type { SafeTransactionRecipient, SafeUtxoOutput } from '../../src/client/types';
 import { getMainnetAddressFromSeed } from '../../src/client/utils/address';
+import { newKeyFromSeed, publicFromPrivate } from '../../src/client/utils/ed25519';
+import { blake3Hash } from '../../src/client/utils/uniq';
 import {
   buildSafeTransaction,
   buildSafeTransactionRecipient,
   decodeSafeTransaction,
   encodeSafeTransaction,
   estimateStorageCost,
-  ExtraSizeGeneralLimit,
   ExtraSizeStorageCapacity,
+  ExtraSizeStorageStep,
   getRecipientForStorage,
   getUnspentOutputsForRecipients,
+  InputIndexLimit,
   OutputTypeScript,
   OutputTypeWithdrawalSubmit,
+  ReferencesCountLimit,
 } from '../../src/client/utils/safe';
 
 const userID = '67a87828-18f5-46a1-b6cc-c72a97a77c43';
+const xinAsset = 'a99c2e0e2b1da4d648755ef19bd95139acbbe6564cfb06dec7cd34931ca72cdc';
+const testPublicKey = (seedByte: number) => publicFromPrivate(newKeyFromSeed(Buffer.alloc(64, seedByte))).toString('hex');
+const validMask = testPublicKey(1);
+const validKey1 = testPublicKey(2);
+const validKey2 = testPublicKey(3);
+const validGhost = { mask: validMask, keys: [validKey1] };
 
 const output = (state: SafeUtxoOutput['state'], amount: string, output_index: number) =>
   ({
     state,
+    kernel_asset_id: 'aa'.repeat(32),
     amount,
     output_index,
     transaction_hash: `${output_index}`.padStart(64, '0'),
@@ -45,6 +56,33 @@ describe('safe transaction utilities', () => {
     expect(() => getUnspentOutputsForRecipients([output('spent', '10', 0), output('unspent', '0.9', 1)], recipients)).toThrow('insufficient total input outputs');
   });
 
+  it('truncates each payment before selecting inputs and calculating change', () => {
+    const first = output('unspent', '0.300000001', 0);
+    const recipient = buildSafeTransactionRecipient([userID], 1, '0.100000009');
+    const withdrawal = { destination: 'address', amount: '0.200000009' };
+    const { utxos, change } = getUnspentOutputsForRecipients([first, output('unspent', '1', 1)], [recipient, withdrawal]);
+
+    expect(utxos).toEqual([first]);
+    expect(change.isZero()).toBe(true);
+    const tx = buildSafeTransaction(utxos, [recipient, withdrawal], [validGhost, undefined], Buffer.alloc(0));
+    expect(tx.outputs.map(o => o.amount)).toEqual(['0.1', '0.2']);
+  });
+
+  it('returns one base unit of change even above Number.MAX_SAFE_INTEGER base units', () => {
+    const input = output('unspent', '90071992.54740993', 0);
+    const recipient = buildSafeTransactionRecipient([userID], 1, '90071992.547409929');
+    expect(getUnspentOutputsForRecipients([input], [recipient]).change.toFixed()).toBe('0.00000001');
+  });
+
+  it('rejects invalid inputs and payments smaller than one base unit', () => {
+    const recipient = { destination: 'address', amount: '0.000000009' };
+    const input = output('unspent', '1', 0);
+    expect(() => getUnspentOutputsForRecipients([input], [recipient])).toThrow('invalid transaction amount');
+    expect(() => getUnspentOutputsForRecipients([output('unspent', '0', 0)], [{ ...recipient, amount: '1' }])).toThrow('invalid transaction amount');
+    expect(() => buildSafeTransaction([input], [recipient], [], Buffer.alloc(0))).toThrow('invalid transaction amount');
+    expect(() => buildSafeTransaction([input], [{ ...recipient, amount: 'wrong' }], [], Buffer.alloc(0))).toThrow('invalid integer');
+  });
+
   it('rejects mixed or empty recipient member formats', () => {
     expect(() => buildSafeTransactionRecipient([], 1, '1')).toThrow('empty members');
     expect(() => buildSafeTransactionRecipient([userID, 'XIN-not-an-address'], 1, '1')).toThrow('empty members');
@@ -53,19 +91,19 @@ describe('safe transaction utilities', () => {
   });
 
   it('builds script and withdrawal outputs', () => {
-    const utxo = { ...output('unspent', '1.5', 1), asset: 'aa'.repeat(32) };
+    const utxo = output('unspent', '1.5', 1);
     const normal = buildSafeTransactionRecipient([userID], 1, '1');
     const withdrawal: SafeTransactionRecipient = { destination: 'external-address', tag: 'memo', amount: '0.5' };
 
-    const transaction = buildSafeTransaction([utxo], [normal, withdrawal], [{ mask: 'bb'.repeat(32), keys: ['cc'.repeat(32)] }, undefined], Buffer.from('memo'), ['dd'.repeat(32)]);
+    const transaction = buildSafeTransaction([utxo], [normal, withdrawal], [validGhost, undefined], Buffer.from('memo'), ['dd'.repeat(32)]);
 
     expect(transaction.inputs).toEqual([{ hash: utxo.transaction_hash, index: 1 }]);
     expect(transaction.outputs).toEqual([
       {
         type: OutputTypeScript,
         amount: '1',
-        keys: ['cc'.repeat(32)],
-        mask: 'bb'.repeat(32),
+        keys: [validKey1],
+        mask: validMask,
         script: 'fffe01',
       },
       {
@@ -79,31 +117,29 @@ describe('safe transaction utilities', () => {
   });
 
   it('builds zero-threshold outputs for mainnet recipients', () => {
-    const utxo = { ...output('unspent', '1', 1), asset: 'aa'.repeat(32) };
+    const utxo = output('unspent', '1', 1);
     const address = getMainnetAddressFromSeed(Buffer.alloc(64, 1));
     const recipient = buildSafeTransactionRecipient([address], 0, '1');
-    const ghost = { mask: 'bb'.repeat(32), keys: ['cc'.repeat(32)] };
 
-    const transaction = buildSafeTransaction([utxo], [recipient], [ghost], Buffer.alloc(0));
+    const transaction = buildSafeTransaction([utxo], [recipient], [validGhost], Buffer.alloc(0));
 
     expect(transaction.outputs).toEqual([
       {
         type: OutputTypeScript,
         amount: '1',
-        keys: ghost.keys,
-        mask: ghost.mask,
+        keys: validGhost.keys,
+        mask: validGhost.mask,
         script: 'fffe00',
       },
     ]);
   });
 
   it('round-trips a full safe transaction through encoding', () => {
-    const utxo = { ...output('unspent', '1.5', 1), asset: 'aa'.repeat(32) };
+    const utxo = output('unspent', '1.5', 1);
     const normal = buildSafeTransactionRecipient([userID], 1, '1');
     const withdrawal: SafeTransactionRecipient = { destination: 'external-address', tag: 'memo', amount: '0.00000001' };
-    const ghost = { mask: 'bb'.repeat(32), keys: ['cc'.repeat(32)] };
 
-    const transaction = buildSafeTransaction([utxo], [normal, withdrawal], [ghost, undefined], Buffer.from('memo'), ['dd'.repeat(32)]);
+    const transaction = buildSafeTransaction([utxo], [normal, withdrawal], [validGhost, undefined], Buffer.from('memo'), ['dd'.repeat(32)]);
     const signatures = [{ 0: '11'.repeat(64) }];
     const raw = encodeSafeTransaction(transaction, signatures);
     const decoded = decodeSafeTransaction(raw);
@@ -120,22 +156,101 @@ describe('safe transaction utilities', () => {
     expect(encodeSafeTransaction(decoded, decoded.signatureMap)).toBe(raw);
   });
 
-  it('validates transaction inputs, recipients, assets, ghosts, and extra size', () => {
-    const first = { ...output('unspent', '1', 1), asset: 'aa'.repeat(32) };
-    const second = { ...output('unspent', '1', 2), asset: 'bb'.repeat(32) };
+  // Go TestBuildRawTransactionExtraLimit with input hash 00…01, index 1, trace "trace" and spend key 01 × 32.
+  it.each([
+    {
+      name: 'ordinary',
+      asset: 'fe6b7788944d328778f98e3e81588215b5a07de4f9a4a7de4db4535b404e65db',
+      recipient: { destination: 'destination', amount: '1' },
+      ghost: undefined,
+      limit: 256,
+      hash: 'f6322bae32b010fdd1ec4f0e03fbc891d20af292c9bd21ff31fff41ea573de2b',
+    },
+    {
+      name: 'storage',
+      asset: xinAsset,
+      recipient: getRecipientForStorage(Buffer.alloc(1)),
+      ghost: {
+        mask: '111cc6acd53dc260d10f610c873b1280afb4b4975cf4fff671e33493ba064290',
+        keys: ['3066c165add91764d717a701e169611488b2e01b58372383c487a0df740f8cb3'],
+      },
+      limit: 1024,
+      hash: '539e673d3836e23cd5060f59fa91f7dff55bc5d943b411c1db6b012a4bd32cfa',
+    },
+  ])('matches the Go $name transaction hash at the extra limit and rejects one more byte', ({ asset, recipient, ghost, limit, hash }) => {
+    const input = { ...output('unspent', recipient.amount, 1), kernel_asset_id: asset };
+    const build = (size: number) => buildSafeTransaction([input], [recipient], [ghost], Buffer.alloc(size, 1));
+    const raw = encodeSafeTransaction(build(limit));
+    expect(blake3Hash(Buffer.from(raw, 'hex')).toString('hex')).toBe(hash);
+    expect(() => build(limit + 1)).toThrow('extra data is too long');
+  });
+
+  it('uses only kernel_asset_id and normalizes the hash without changing the inputs', () => {
+    const first = { ...output('unspent', '1', 0), kernel_asset_id: xinAsset.toUpperCase(), asset: 'bb'.repeat(32) };
+    const second = { ...output('unspent', '1', 1), kernel_asset_id: xinAsset };
+    const tx = buildSafeTransaction([first, second], [{ destination: 'address', amount: '2' }], [], Buffer.alloc(0));
+
+    expect(tx.asset).toBe(xinAsset);
+    expect(first.kernel_asset_id).toBe(xinAsset.toUpperCase());
+  });
+
+  it('rejects missing, malformed or inconsistent kernel_asset_id values', () => {
+    const input = output('unspent', '1', 0);
+    const build = (...inputs: SafeUtxoOutput[]) => buildSafeTransaction(inputs, [{ destination: 'address', amount: '1' }], [], Buffer.alloc(0));
+    const legacy = { ...input, kernel_asset_id: '', asset: xinAsset };
+
+    expect(() => build(legacy)).toThrow('missing kernel_asset_id');
+    expect(() => build({ ...input, kernel_asset_id: userID })).toThrow('invalid hash');
+    expect(() => build(input, { ...output('unspent', '1', 1), kernel_asset_id: xinAsset })).toThrow('inconsistent asset');
+  });
+
+  it('validates transaction inputs, references, recipients, ghosts, and extra size', () => {
+    const first = output('unspent', '1', 1);
     const recipient = buildSafeTransactionRecipient([userID], 1, '1');
 
     expect(() => buildSafeTransaction([], [recipient], [], Buffer.alloc(0))).toThrow('empty inputs');
     expect(() => buildSafeTransaction([first], [], [], Buffer.alloc(0))).toThrow('empty recipients');
-    expect(() => buildSafeTransaction([first, second], [recipient], [{ mask: '', keys: [] }], Buffer.alloc(0))).toThrow('inconsistent asset');
+    expect(() => buildSafeTransaction([{ ...first, transaction_hash: 'bad' }], [recipient], [validGhost], Buffer.alloc(0))).toThrow('invalid hash');
+    expect(() => buildSafeTransaction([{ ...first, output_index: InputIndexLimit + 1 }], [recipient], [validGhost], Buffer.alloc(0))).toThrow('invalid input index');
+    expect(() => buildSafeTransaction([{ ...first, output_index: -1 }], [recipient], [validGhost], Buffer.alloc(0))).toThrow('invalid input index');
+    expect(() => buildSafeTransaction([first], [recipient], [validGhost], Buffer.alloc(0), ['bad'])).toThrow('invalid hash');
+    expect(() => buildSafeTransaction([first], [recipient], [validGhost], Buffer.alloc(0), Array(ReferencesCountLimit + 1).fill('dd'.repeat(32)))).toThrow('too many references');
+    expect(() => buildSafeTransaction([first], [{ destination: '', amount: '1' }], [], Buffer.alloc(0))).toThrow('invalid withdrawal destination');
     expect(() => buildSafeTransaction([first], [recipient], [], Buffer.alloc(0))).toThrow('invalid ghost key');
-    expect(() => buildSafeTransaction([first], [{ destination: 'address', amount: '1' }], [], Buffer.alloc(ExtraSizeGeneralLimit + 1))).toThrow('extra data is too long');
+    expect(() => buildSafeTransaction([first], [recipient], [{ mask: validMask, keys: [] }], Buffer.alloc(0))).toThrow('invalid ghost key');
+    expect(() => buildSafeTransaction([first], [recipient], [{ mask: validMask, keys: [validKey1, validKey2] }], Buffer.alloc(0))).toThrow('invalid ghost key');
+    expect(() => buildSafeTransaction([first], [recipient], [{ mask: '', keys: [validKey1] }], Buffer.alloc(0))).toThrow('invalid hash');
+    expect(() => buildSafeTransaction([first], [recipient], [{ mask: 'ff'.repeat(32), keys: [validKey1] }], Buffer.alloc(0))).toThrow('invalid ghost mask');
+    expect(() => buildSafeTransaction([first], [recipient], [{ mask: validMask, keys: ['ff'.repeat(32)] }], Buffer.alloc(0))).toThrow('invalid ghost key at index 0');
     expect(() => buildSafeTransaction([first], [getRecipientForStorage(Buffer.alloc(1))], [], Buffer.alloc(ExtraSizeStorageCapacity + 1))).toThrow('extra data is too long');
   });
 
-  it('calculates storage cost in 1 KiB steps', () => {
-    expect(estimateStorageCost(Buffer.alloc(0)).toString()).toBe('0.0001');
-    expect(estimateStorageCost(Buffer.alloc(1023)).toString()).toBe('0.0001');
+  it('matches Go storage estimates at step and capacity boundaries', () => {
+    for (const size of [0, 255, 256, 512, 1023]) {
+      expect(estimateStorageCost(Buffer.alloc(size)).toString()).toBe('0.0001');
+    }
     expect(estimateStorageCost(Buffer.alloc(1024)).toString()).toBe('0.0002');
+    expect(estimateStorageCost(Buffer.alloc(1025)).toString()).toBe('0.0002');
+    expect(estimateStorageCost(Buffer.alloc(ExtraSizeStorageCapacity)).toString()).toBe('0.4097');
+    expect(() => estimateStorageCost(Buffer.alloc(ExtraSizeStorageCapacity + 1))).toThrow('extra data is too long');
+  });
+
+  it('counts only the largest single-key XIN storage output towards the extra limit', () => {
+    const input = { ...output('unspent', '1', 0), kernel_asset_id: xinAsset };
+    const normal = buildSafeTransactionRecipient([userID], 1, '0.9997');
+    const storage = getRecipientForStorage(Buffer.alloc(1));
+    const recipients = [normal, storage, { ...storage, amount: '0.0002' }];
+    const ghosts = [validGhost, validGhost, validGhost];
+    const extra = Buffer.alloc(2 * ExtraSizeStorageStep);
+
+    expect(buildSafeTransaction([input], recipients, ghosts, extra).extra).toEqual(extra);
+    expect(() => buildSafeTransaction([input], recipients, ghosts, Buffer.alloc(extra.length + 1))).toThrow('extra data is too long');
+    expect(() => buildSafeTransaction([output('unspent', '1', 0)], recipients, ghosts, extra)).toThrow('extra data is too long');
+    const secondAddr = getMainnetAddressFromSeed(Buffer.alloc(64, 2));
+    const multiRecipient = buildSafeTransactionRecipient([getMainnetAddressFromSeed(Buffer.alloc(64, 1)), secondAddr], 64, '0.0002');
+    const multiKey = { mask: validMask, keys: [validKey1, validKey2] };
+    expect(() => buildSafeTransaction([input], [normal, storage, multiRecipient], [validGhost, validGhost, multiKey], extra)).toThrow('extra data is too long');
+    const oversized = { ...storage, amount: '750000.00000001' };
+    expect(() => buildSafeTransaction([input], [oversized], [validGhost], extra)).toThrow('extra data is too long');
   });
 });

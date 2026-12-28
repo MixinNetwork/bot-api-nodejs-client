@@ -14,7 +14,8 @@ import type {
   SafeWithdrawalFee,
   SequencerTransactionRequest,
 } from './types';
-import { buildClient, signEd25519PIN, signSafeRegistration, transferInscription, type SafeTransferInscriptionRequest } from './utils';
+import { signEd25519PIN, signSafeRegistration, transferInscription, type SafeTransferInscriptionRequest } from './utils';
+import { buildClient } from './utils/client';
 import { UtxoKeystoreClient } from './utxo';
 import { hashParam, uuidOrHashParam, uuidParam } from './utils/path';
 

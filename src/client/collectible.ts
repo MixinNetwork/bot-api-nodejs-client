@@ -9,7 +9,8 @@ import type {
   CollectibleOutputsResponse,
   CollectibleTransactionResponse,
 } from './types/collectible';
-import { hashMembers, signEd25519PIN, buildClient } from './utils';
+import { hashMembers, signEd25519PIN } from './utils';
+import { buildClient } from './utils/client';
 import { uuidParam } from './utils/path';
 
 export const MintMinimumCost = '0.001';

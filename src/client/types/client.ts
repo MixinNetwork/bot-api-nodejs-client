@@ -30,11 +30,12 @@ export interface BuildClient {
 
 export type GenericRequestConfig = Partial<
   Pick<
-    AxiosRequestConfig,
+    AxiosRequestConfig<unknown>,
     'url' | 'method' | 'data' | 'params' | 'headers' | 'proxy' | 'httpAgent' | 'httpsAgent' | 'cancelToken' | 'baseURL' | 'onDownloadProgress' | 'onUploadProgress'
   >
 >;
 
 export interface RequestClient {
+  /** Sends an optional JSON body. Use the attachment client for file uploads. */
   httpRequest: <T>(config: GenericRequestConfig) => Promise<T>;
 }

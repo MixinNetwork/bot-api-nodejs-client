@@ -1,4 +1,4 @@
-import type { AxiosInstance, AxiosRequestConfig, InternalAxiosRequestConfig } from 'axios';
+import axios, { type AxiosInstance, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppKeystore, Keystore } from '../../src/client/types';
 import { buildClient } from '../../src/client/utils/client';
@@ -20,6 +20,17 @@ const keystore: AppKeystore = {
 };
 
 describe('client builders', () => {
+  it('does not dispatch a cancelled request', async () => {
+    const adapter = vi.fn();
+    const requestConfig = { adapter, retry: 1 };
+    const client = MixinApi({ keystore, requestConfig });
+    const source = axios.CancelToken.source();
+    source.cancel();
+
+    await expect(client.httpRequest({ method: 'GET', url: '/blocked', cancelToken: source.token })).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+    expect(adapter).not.toHaveBeenCalled();
+  });
+
   describe.each([
     ['MixinApi', MixinApi],
     ['NetworkClient', NetworkClient],
@@ -112,9 +123,14 @@ describe('client builders', () => {
     });
 
     await expect(client.fetch()).resolves.toBe('/domain');
-    await expect(client.httpRequest<string>({ url: '/generic', method: 'GET' })).resolves.toBe('/generic');
+    const request = { url: '/signed?part=two', method: 'POST', headers: { authorization: 'stale' }, data: 'payload' };
+    await expect(client.httpRequest<string>(request)).resolves.toBe('/signed?part=two');
+    await client.httpRequest(request);
+    expect(request.headers.authorization).toBe('stale');
     expect(client.credentials).toBe(keystore);
-    expect(adapter).toHaveBeenCalledTimes(2);
+    const [, [first], [second]] = adapter.mock.calls;
+    expect([first.data, second.data]).toEqual(['payload', 'payload']);
+    expect(first.headers.get('X-Request-Id')).not.toBe(second.headers.get('X-Request-Id'));
     for (const [config] of adapter.mock.calls) {
       expect(config.headers.get('Authorization')).toMatch(/^Bearer ey/);
     }
@@ -138,8 +154,7 @@ describe('client builders', () => {
       for (const [config] of adapter.mock.calls) {
         const token = config.headers.get('Authorization') as string;
         const claims = JSON.parse(base64RawURLDecode(token.split('.')[1]).toString());
-        const uri = new URL(`${config.baseURL}${config.url}`);
-        if (config.params?.kind) uri.searchParams.set('kind', config.params.kind);
+        const uri = new URL(axios.getUri(config));
         expect(claims).toMatchObject({
           ...('session_id' in credentials ? { uid: credentials.app_id, sid: credentials.session_id } : { iss: credentials.app_id, aid: credentials.authorization_id }),
           jti: config.headers['X-Request-Id'],
@@ -192,7 +207,7 @@ describe('client builders', () => {
     expect(adapter).not.toHaveBeenCalled();
   });
 
-  it.each(['../../../me', '%2e%2e/%2e%2e/%2e%2e/safe/assets', '../../../me/.. ', '../../../me/..\u0000'])(
+  it.each(['.', '..', '../a/b?limit=1#fragment', '../../../me', '%2e%2e/%2e%2e/%2e%2e/safe/assets', '../../../me/.. ', '../../../me/..\u0000'])(
     'rejects traversal through asset search before sending: %s',
     async keyword => {
       const adapter = vi.fn();
@@ -240,7 +255,7 @@ describe('client builders', () => {
       await client.network.fetchAsset(param);
     }
 
-    expect(adapter.mock.calls.map(([config]) => config.url)).toEqual([
+    expect(adapter.mock.calls.map(([config]) => new URL(axios.getUri(config)).pathname)).toEqual([
       `/safe/multisigs/${id}`,
       `/safe/multisigs/${id}/sign`,
       `/safe/multisigs/${id}/unlock`,
@@ -258,14 +273,22 @@ describe('client builders', () => {
     ]);
   });
 
-  it('preserves ordinary user and asset searches', async () => {
+  it('escapes asset search names as a single path segment and preserves the default kind', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: true }, headers: {}, status: 200, statusText: 'OK' }));
     const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
 
     await expect(client.user.search('7000100')).resolves.toBe(true);
     await expect(client.network.searchAssets('foo..bar')).resolves.toBe(true);
-    expect(adapter.mock.calls.map(([config]) => config.url)).toEqual(['/search/7000100', '/network/assets/search/foo..bar']);
-    expect(adapter.mock.calls[1][0].params).toEqual({ kind: 'ALL' });
+    await client.network.searchAssets('USD Coin-1_2.3');
+    await client.network.searchAssets('a/b?limit=1#fragment');
+    await client.network.searchAssets('%2e%2e%2ftop');
+    expect(adapter.mock.calls.map(([config]) => axios.getUri(config))).toEqual([
+      'https://api.mixin.one/search/7000100',
+      'https://api.mixin.one/network/assets/search/foo..bar?kind=ALL',
+      'https://api.mixin.one/network/assets/search/USD%20Coin-1_2.3?kind=ALL',
+      'https://api.mixin.one/network/assets/search/a%2Fb%3Flimit%3D1%23fragment?kind=ALL',
+      'https://api.mixin.one/network/assets/search/%252e%252e%252ftop?kind=ALL',
+    ]);
     for (const [config] of adapter.mock.calls) expect(config.headers.get('Authorization')).toMatch(/^Bearer ey/);
   });
 

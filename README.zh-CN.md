@@ -50,6 +50,8 @@ async function getMe() {
 
 SDK 已移除 `request()` 方法及其业务别名。`MixinApi` 和独立客户端的通用 HTTP 请求统一使用 `client.httpRequest(config)`。
 
+SDK 不再导出 `buildClient`、`createAxiosClient`、`createRequestClient` 和相关内部工厂类型。请使用 `MixinApi` 或 `UserClient` 等独立客户端。
+
 在 `requestConfig` 中传入 `userAgent`，即可设置 HTTP 请求的 User-Agent。独立客户端也支持此选项，其优先级高于 `requestConfig.headers['User-Agent']`。未设置时保持现有请求头行为。
 
 ```js

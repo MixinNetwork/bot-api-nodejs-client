@@ -1,5 +1,8 @@
-import { AxiosError } from 'axios';
-import type { AxiosRequestConfig, InternalAxiosRequestConfig } from 'axios';
+import { createHash } from 'node:crypto';
+import { PassThrough, Readable } from 'node:stream';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { AxiosError, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios';
+import { version as uuidVersion } from 'uuid';
 import { describe, expect, it, vi } from 'vitest';
 import { ResponseError } from '../../src/client/error';
 import { http } from '../../src/client/http';
@@ -24,7 +27,80 @@ const response = (config: InternalAxiosRequestConfig, data: unknown) => ({
   statusText: 'OK',
 });
 
+const expectSignedRequest = (headers: Record<string, unknown>, methodAndUri: string, body: Buffer | string = '') => {
+  const id = String(headers['X-Request-Id']);
+  expect(uuidVersion(id)).toBe(4);
+  const token = String(headers.Authorization);
+  expect(token).toMatch(/^Bearer /);
+  const [header, payload, signature] = token.slice('Bearer '.length).split('.');
+  const key = ed25519.getPublicKey(Buffer.from(keystore.session_private_key, 'hex'));
+  expect(ed25519.verify(base64RawURLDecode(signature), Buffer.from(`${header}.${payload}`), key)).toBe(true);
+  const sig = createHash('sha256').update(methodAndUri).update(body).digest('hex');
+  expect(JSON.parse(base64RawURLDecode(payload).toString())).toMatchObject({ sig, jti: id });
+  return id;
+};
+
 describe('HTTP client', () => {
+  it.each([
+    {
+      name: 'session',
+      credentials: keystore,
+      url: '/resource name?order=desc#ignored',
+      params: { q: "O'Reilly & Co" },
+      data: { hello: '测试', optional: undefined },
+      expectedPath: '/api/resource%20name?order=desc&q=O%27Reilly+%26+Co',
+      expectedBody: '{"hello":"测试"}',
+    },
+    {
+      name: 'OAuth',
+      credentials: { app_id: keystore.app_id, session_private_key: keystore.session_private_key, authorization_id: keystore.session_id, scope: 'PROFILE:READ' },
+      url: '/me?source=oauth',
+      data: '  {"full_name":"OAuth"}  ',
+      expectedPath: '/api/me?source=oauth',
+      expectedBody: '  {"full_name":"OAuth"}  ',
+    },
+  ])('signs the exact $name request sent by the Node HTTP adapter', async ({ credentials, url, params, data, expectedPath, expectedBody }) => {
+    const chunks: Buffer[] = [];
+    const request = vi.fn((_options: { method: string; path: string; headers: Record<string, string> }, respond: (res: Readable) => void) => {
+      const req = new PassThrough();
+      req.on('data', chunk => chunks.push(chunk));
+      req.on('end', () => respond(Object.assign(Readable.from([Buffer.from('{"data":true}')]), { statusCode: 200, headers: {} })));
+      return Object.assign(req, { setTimeout: () => req });
+    });
+    const client = http(credentials, { baseURL: 'https://api.mixin.one/api', retry: 0, proxy: false });
+    await client.post(url, data, { params, adapter: 'http', transport: { request } });
+
+    const { method, path, headers } = request.mock.calls[0][0];
+    const body = Buffer.concat(chunks);
+    expect(method).toBe('POST');
+    expect(path).toBe(expectedPath);
+    expect(body.toString()).toBe(expectedBody);
+    expect(headers['Content-Type']).toBe('application/json');
+    expectSignedRequest(headers, method + path, body);
+  });
+
+  it('serializes the query and body once and signs the same bytes with a fresh request ID on retry', async () => {
+    const toJSON = vi.fn(() => ({ value: 'only once' }));
+    const serialize = vi.fn(() => "q=O'Reilly");
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => response(config, { data: true }));
+    adapter.mockImplementationOnce(async config => {
+      throw new AxiosError('connection reset', 'ECONNRESET', config);
+    });
+    const client = http(keystore, { retry: 1, adapter } as Parameters<typeof http>[1]);
+    await client.put('/resource', { toJSON }, { headers: { 'Content-Type': false }, params: { q: "O'Reilly" }, paramsSerializer: { serialize } });
+
+    expect(toJSON).toHaveBeenCalledOnce();
+    expect(adapter).toHaveBeenCalledTimes(2);
+    const ids = adapter.mock.calls.map(([config]) => {
+      expect(client.getUri(config)).toBe('https://api.mixin.one/resource?q=O%27Reilly');
+      expect(config.headers.getContentType()).toBe('application/json');
+      expect(config.data).toBe('{"value":"only once"}');
+      return expectSignedRequest(config.headers, 'PUT/resource?q=O%27Reilly', config.data);
+    });
+    expect(serialize).toHaveBeenCalledOnce();
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
   it.each([{} as Keystore, { ...keystore, session_private_key: '01' }, { ...keystore, session_id: 'invalid' }])(
     'rejects invalid credentials before sending a request',
     async credentials => {
@@ -183,14 +259,15 @@ describe('HTTP client', () => {
       adapter: adapter as Adapter,
     } as Parameters<typeof http>[1] & { adapter: Adapter });
 
-    await expect(client.get('/resource', { params: { q: 'value' } })).resolves.toEqual({ ok: true });
+    await expect(client.get('/me')).resolves.toEqual({ ok: true });
 
     const config = adapter.mock.calls[0][0] as InternalAxiosRequestConfig & {
       'axios-retry': { retries: number };
     };
     expect(config.headers['X-Client']).toBe('test');
-    expect(config.headers['X-Request-Id']).toMatch(/^[0-9a-f-]{36}$/);
-    expect(config.headers.Authorization).toMatch(/^Bearer ey/);
+    expect(config.headers.getContentType()).toBe('application/json');
+    expect(config.data).toBeUndefined();
+    expectSignedRequest(config.headers, 'GET/me');
     expect(config.timeout).toBe(0);
     expect(config['axios-retry'].retries).toBe(0);
   });
@@ -207,17 +284,15 @@ describe('HTTP client', () => {
       adapter: adapter as Adapter,
     } as Parameters<typeof http>[1] & { adapter: Adapter });
 
-    const request = client.post('/resource', { value: 1 });
+    const request = client.post('/resource', { value: 1 }, { headers: { 'x-request-id': 'caller-id' } });
 
-    await expect(request).rejects.toMatchObject({
-      code: 20119,
-      description: 'PIN is incorrect',
-      status: 400,
-      extra: { attempts: 1 },
-    });
+    await expect(request).rejects.toMatchObject(apiError);
     expect(responseCallback).toHaveBeenCalledOnce();
     expect(errorMap).toHaveBeenCalledOnce();
     expect(responseCallback.mock.calls[0][0]).toBeInstanceOf(ResponseError);
+    const requestID = adapter.mock.calls[0][0].headers.get('X-Request-Id');
+    expect(requestID).toMatch(/^[0-9a-f-]{36}$/);
+    expect(responseCallback.mock.calls[0][0].requestId).toBe(requestID);
   });
 
   it('passes transport errors through both error hooks', async () => {

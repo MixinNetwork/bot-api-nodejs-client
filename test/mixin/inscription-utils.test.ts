@@ -9,6 +9,7 @@ import {
   InscriptionModeInstant,
   transferInscription,
 } from '../../src/client/utils/inscription';
+import { newKeyFromSeed, publicFromPrivate } from '../../src/client/utils/ed25519';
 import { buildSafeTransactionRecipient, decodeSafeTransaction, getUnspentOutputsForRecipients } from '../../src/client/utils/safe';
 import { SafeKeystoreClient } from '../../src/client/safe';
 
@@ -22,7 +23,7 @@ const inscriptionOutput = (sequence: number, inscriptionHash?: string): SafeUtxo
     amount: '1000',
     output_index: 0,
     sequence,
-    asset: 'aa'.repeat(32),
+    kernel_asset_id: 'aa'.repeat(32),
     transaction_hash: `${sequence}`.padStart(64, '0'),
     inscription_hash: inscriptionHash,
   }) as SafeUtxoOutput;
@@ -135,7 +136,10 @@ describe('getInscriptionOutput', () => {
 });
 
 describe('transferInscription', () => {
-  const ghost = { mask: 'ee'.repeat(32), keys: ['ff'.repeat(32)] };
+  const ghost = {
+    mask: publicFromPrivate(newKeyFromSeed(Buffer.alloc(64, 4))).toString('hex'),
+    keys: [publicFromPrivate(newKeyFromSeed(Buffer.alloc(64, 5))).toString('hex')],
+  };
 
   const transferClient = (utxo: SafeUtxoOutput) => {
     const sendTransactions = vi.fn(async (params: { raw: string; request_id: string }[]) => params.map(p => ({ request_id: p.request_id }) as SequencerTransactionRequest));

@@ -52,6 +52,8 @@ Every Mixin API request requires a keystore, including network queries and OAuth
 
 The SDK has removed the `request()` aliases. Use `client.httpRequest(config)` for generic HTTP requests on both `MixinApi` and standalone clients.
 
+The package no longer exports `buildClient`, `createAxiosClient`, `createRequestClient`, or their internal factory types. Use `MixinApi` or a standalone client such as `UserClient`.
+
 Pass `userAgent` in `requestConfig` to identify your application in HTTP requests. This option also works with individual clients and takes precedence over `requestConfig.headers['User-Agent']`. When omitted, the existing header behavior is preserved.
 
 ```js

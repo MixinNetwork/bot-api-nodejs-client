@@ -19,7 +19,8 @@ import type {
   TransferMessageRequest,
   RecallMessageRequest,
 } from './types/message';
-import { uniqueConversationID, base64RawURLEncode, buildClient } from './utils';
+import { uniqueConversationID, base64RawURLEncode } from './utils';
+import { buildClient } from './utils/client';
 
 /**
  * Methods to send messages

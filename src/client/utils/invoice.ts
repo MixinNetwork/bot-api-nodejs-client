@@ -122,9 +122,13 @@ export const attachStorageEntry = (invoice: MixinInvoice, trace_id: string, extr
 };
 
 export const isStorageEntry = (entry: InvoiceEntry) => {
-  const expect = estimateStorageCost(entry.extra);
-  const actual = BigNumber(entry.amount);
-  return entry.asset_id === XINAssetID && entry.extra.byteLength > ExtraSizeGeneralLimit && expect.comparedTo(actual) === 0;
+  if (entry.asset_id !== XINAssetID || entry.extra.byteLength <= ExtraSizeGeneralLimit || entry.extra.byteLength > ExtraSizeStorageCapacity) return false;
+  const expected = parseInteger(estimateStorageCost(entry.extra));
+  try {
+    return expected.eq(parseInteger(entry.amount));
+  } catch {
+    return false;
+  }
 };
 
 export const getInvoiceBuffer = (invoice: MixinInvoice) => {

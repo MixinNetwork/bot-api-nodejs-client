@@ -15,7 +15,8 @@ import {
   newMixinInvoice,
   parseMixinInvoice,
 } from '../../src/client/utils/invoice';
-import { estimateStorageCost, ExtraSizeGeneralLimit } from '../../src/client/utils/safe';
+import { ExtraSizeGeneralLimit, ExtraSizeStorageCapacity } from '../../src/client/utils/safe';
+import { XINAssetID } from '../../src/constant';
 import { newHash } from '../../src/client/utils/uniq';
 
 const recipient = 'MIX3QEeg1WkLrjvjxyMQf6Xc8dxs81tpPc';
@@ -77,14 +78,35 @@ describe('Mixin invoices', () => {
     expect(() => attachInvoiceEntry(invoice, entry({ hash_references: Array(17).fill('00'.repeat(32)) }))).toThrow('too many references');
   });
 
-  it('builds and recognizes storage entries', () => {
+  it('uses the Go estimate for storage invoices at exact KiB boundaries', () => {
     const invoice = newMixinInvoice(recipient) as MixinInvoice;
 
-    attachStorageEntry(invoice, traceID, Buffer.alloc(ExtraSizeGeneralLimit + 1));
+    attachStorageEntry(invoice, traceID, Buffer.alloc(1024));
 
-    expect(invoice.entries).toHaveLength(1);
+    expect(invoice.entries[0].amount).toBe('0.0002');
     expect(isStorageEntry(invoice.entries[0])).toBe(true);
-    expect(isStorageEntry({ ...invoice.entries[0], amount: '0' })).toBe(false);
+    expect(isStorageEntry({ ...invoice.entries[0], amount: '0.0001' })).toBe(false);
+    expect(isStorageEntry({ ...invoice.entries[0], amount: 'invalid' })).toBe(false);
+  });
+
+  it('applies the same eight-decimal storage amount before and after invoice encoding', () => {
+    const invoice = newMixinInvoice(recipient) as MixinInvoice;
+    attachStorageEntry(invoice, traceID, Buffer.alloc(512));
+    invoice.entries[0].amount = '0.000100009';
+
+    expect(isStorageEntry(invoice.entries[0])).toBe(true);
+    expect(isStorageEntry({ ...invoice.entries[0], amount: '0.000099999' })).toBe(false);
+    const parsed = parseMixinInvoice(getInvoiceString(invoice)) as MixinInvoice;
+    expect(isStorageEntry(parsed.entries[0])).toBe(true);
+  });
+
+  it('rejects oversized storage entries before appending them and returns false from isStorageEntry', () => {
+    const invoice = newMixinInvoice(recipient) as MixinInvoice;
+    const extra = Buffer.alloc(ExtraSizeStorageCapacity + 1);
+    expect(() => attachStorageEntry(invoice, traceID, extra)).toThrow('extra data is too long');
+    expect(invoice.entries).toHaveLength(0);
+    expect(isStorageEntry(entry({ extra }))).toBe(false);
+    expect(isStorageEntry(entry({ asset_id: XINAssetID, amount: '1', extra }))).toBe(false);
   });
 
   it.each(['', 'INVinvalid', `${recipient}invalid`])('returns undefined for an invalid invoice: %s', value => {
@@ -98,13 +120,7 @@ describe('Mixin invoices', () => {
     expect(() => getInvoiceString(invoice)).toThrow('invalid amount of entry');
   });
 
-  it('matches Go bot-api-go-client invoice and storage cost vectors', () => {
-    expect(estimateStorageCost(Buffer.alloc(255)).toFixed(8)).toBe('0.00010000');
-    expect(estimateStorageCost(Buffer.alloc(256)).toFixed(8)).toBe('0.00010000');
-    expect(estimateStorageCost(Buffer.alloc(512)).toFixed(8)).toBe('0.00010000');
-    expect(estimateStorageCost(Buffer.alloc(1024)).toFixed(8)).toBe('0.00020000');
-    expect(estimateStorageCost(Buffer.alloc(1025)).toFixed(8)).toBe('0.00020000');
-
+  it('matches Go bot-api-go-client invoice vectors', () => {
     const goRecipient =
       'MIX4fwusRK88p5GexHWddUQuYJbKMJTAuBvhudgahRXKndvaM8FdPHS2Hgeo7DQxNVoSkKSEDyZeD8TYBhiwiea9PvCzay1A9Vx1C2nugc4iAmhwLGGv4h3GnABeCXHTwWEto9wEe1MWB49jLzy3nuoM81tqE2XnLvUWv';
     const goExpected =

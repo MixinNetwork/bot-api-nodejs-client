@@ -1,10 +1,10 @@
 import BigNumber from 'bignumber.js';
-import type { MultisigTransaction, UtxoOutput } from '../types';
+import type { MultisigTransaction, SafeUtxoOutput, UtxoOutput } from '../types';
 import { Encoder, magic } from './encoder';
 
 export const TxVersion = 0x02;
 
-export const getTotalBalanceFromOutputs = (outputs: UtxoOutput[]) => outputs.reduce((prev, cur) => prev.plus(BigNumber(cur.amount)), BigNumber('0'));
+export const getTotalBalanceFromOutputs = (outputs: (UtxoOutput | SafeUtxoOutput)[]) => outputs.reduce((prev, cur) => prev.plus(BigNumber(cur.amount)), BigNumber('0'));
 
 export const encodeScript = (threshold: number) => {
   if (!Number.isInteger(threshold) || threshold < 0 || threshold > 255) throw new Error(`INVALID THRESHOLD ${threshold}`);
