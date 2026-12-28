@@ -9,11 +9,23 @@ describe('Tests for nfo', () => {
     if (nfo.chain && nfo.class && nfo.collection && nfo.token) {
       const tokenId = buildTokenId(nfo.collection, nfo.token);
       expect(tokenId).toEqual('8048de2d-8092-3ccc-a47d-e30da9764f05');
+      expect(nfo.extra).toEqual('4d27df6617015c7da6f606106a7f751bc1175b3fcee7ba3eea2e9fec693cff77');
 
-      const res = buildCollectibleMemo(Buffer.from('').toString('hex'), nfo.collection, nfo.token);
-      // Compare without content
-      expect(res.slice(0, res.length - 2)).toEqual(memo.slice(0, memo.length - 66));
+      const res = buildCollectibleMemo(nfo.extra, nfo.collection, nfo.token);
+      expect(res).toEqual(memo);
     }
+  });
+
+  test('rejects unknown hint, invalid hex, and trailing bytes in NFO memo', () => {
+    expect(() => decodeNfoMemo('4e464f000200')).toThrow('Invalid NFO memo hint');
+    expect(() => decodeNfoMemo('4e464f000000ff')).toThrow('Invalid NFO memo trailing bytes');
+    expect(() => decodeNfoMemo('not-hex')).toThrow('Invalid NFO memo hex');
+    expect(() => buildCollectibleMemo('abc')).toThrow('Invalid NFO content hex');
+    expect(decodeNfoMemo(buildCollectibleMemo('deadbeef'))).toEqual({
+      prefix: 'NFO',
+      version: 0,
+      extra: 'deadbeef',
+    });
   });
 
   test('preserves token ID zero in collectible metadata', () => {

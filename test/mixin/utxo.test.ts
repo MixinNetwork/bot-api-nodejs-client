@@ -98,4 +98,31 @@ describe('UTXO client', () => {
     await expect(client.ghostKey([{ destination: 'address', amount: '1' }], 'trace-id', '33'.repeat(32))).resolves.toEqual([undefined]);
     expect(post).not.toHaveBeenCalled();
   });
+
+  it('truncates 64-byte spend keys and validates spend keys and /safe/keys response length in ghostKey', async () => {
+    const post = vi.fn().mockResolvedValue([]);
+    const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
+    const uuidRecipient: SafeTransactionRecipient = {
+      amount: '1',
+      mixAddress: { version: 2, threshold: 1, uuidMembers: [firstID], xinMembers: [] },
+    };
+
+    await expect(client.ghostKey([uuidRecipient], 'trace-id', 'bad-key')).rejects.toThrow('invalid spend private key');
+    await expect(client.ghostKey([uuidRecipient], 'trace-id', '33'.repeat(32))).rejects.toThrow('received 0 ghost key sets for 1 outputs');
+
+    const xinRecipient: SafeTransactionRecipient = {
+      amount: '1',
+      mixAddress: {
+        version: 2,
+        threshold: 1,
+        uuidMembers: [],
+        xinMembers: ['XINSwYaJPnKiwBWqXm4i3e3My9GKguReMRyB1sRSexeHcQ7V66RWsicAiR2dokcQ5kiJsfY5QbEjTcqRQRCxkEyENBaz4AeB'],
+      },
+    };
+    const seedHex = '33'.repeat(32);
+    const expandedHex = `${seedHex}${'44'.repeat(32)}`;
+    const fromSeed = await client.ghostKey([xinRecipient], 'trace-id', seedHex);
+    const fromExpanded = await client.ghostKey([xinRecipient], 'trace-id', expandedHex);
+    expect(fromExpanded).toEqual(fromSeed);
+  });
 });

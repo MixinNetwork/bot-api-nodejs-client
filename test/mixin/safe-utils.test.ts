@@ -1,9 +1,14 @@
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { numberToBytesLE } from '@noble/curves/utils.js';
 import { describe, expect, it } from 'vitest';
 import type { SafeTransactionRecipient, SafeUtxoOutput } from '../../src/client/types';
 import { getMainnetAddressFromSeed } from '../../src/client/utils/address';
-import { newKeyFromSeed, publicFromPrivate } from '../../src/client/utils/ed25519';
-import { blake3Hash } from '../../src/client/utils/uniq';
+import { base64RawURLDecode } from '../../src/client/utils/base64';
+import { edwards25519 as ed, getKeyPair, newKeyFromSeed, publicFromPrivate } from '../../src/client/utils/ed25519';
+import { TIPBodyForSequencerRegister } from '../../src/client/utils/tip';
+import { blake3Hash, newHash, sha512Hash } from '../../src/client/utils/uniq';
 import {
+  buildMixinOneSafePaymentUri,
   buildSafeTransaction,
   buildSafeTransactionRecipient,
   decodeSafeTransaction,
@@ -17,6 +22,9 @@ import {
   OutputTypeScript,
   OutputTypeWithdrawalSubmit,
   ReferencesCountLimit,
+  signSafeRegistration,
+  signSafeTransaction,
+  SliceCountLimit,
 } from '../../src/client/utils/safe';
 
 const userID = '67a87828-18f5-46a1-b6cc-c72a97a77c43';
@@ -252,5 +260,80 @@ describe('safe transaction utilities', () => {
     expect(() => buildSafeTransaction([input], [normal, storage, multiRecipient], [validGhost, validGhost, multiKey], extra)).toThrow('extra data is too long');
     const oversized = { ...storage, amount: '750000.00000001' };
     expect(() => buildSafeTransaction([input], [oversized], [validGhost], extra)).toThrow('extra data is too long');
+  });
+
+  it('supports 32-byte seed, 64-byte expanded key, and canonical spend key in signSafeRegistration', () => {
+    const keyPair = getKeyPair();
+    const tipSeedHex = keyPair.seed.toString('hex');
+    const regFromSeed = signSafeRegistration(userID, tipSeedHex, keyPair.seed);
+    const regFromExpanded = signSafeRegistration(userID, keyPair.privateKey.toString('hex'), keyPair.privateKey);
+
+    expect(regFromExpanded).toEqual(regFromSeed);
+    expect(regFromSeed.public_key).toBe(keyPair.publicKey.toString('hex'));
+    expect(ed25519.verify(base64RawURLDecode(regFromSeed.signature), newHash(Buffer.from(userID)), keyPair.publicKey)).toBe(true);
+    expect(ed25519.verify(Buffer.from(regFromSeed.pin_base64, 'hex'), TIPBodyForSequencerRegister(userID, regFromSeed.public_key), keyPair.publicKey)).toBe(true);
+
+    const digest = sha512Hash(keyPair.seed);
+    const canonical = Buffer.from(numberToBytesLE(ed.setBytesWithClamping(digest.subarray(0, 32)), 32)).toString('hex');
+    const regCanonical = signSafeRegistration(userID, canonical, keyPair.privateKey, true);
+    expect(ed25519.verify(Buffer.from(regCanonical.pin_base64, 'hex'), TIPBodyForSequencerRegister(userID, regCanonical.public_key), keyPair.publicKey)).toBe(true);
+
+    expect(() => signSafeRegistration(userID, tipSeedHex, Buffer.alloc(16))).toThrow('invalid private key length');
+  });
+
+  it('signs safe transactions with seed, 64-byte expanded key, and canonical spend key while preserving existing multisig signatures', () => {
+    const utxo = output('unspent', '1', 0);
+    const recipient = buildSafeTransactionRecipient([userID], 1, '1');
+    const tx = buildSafeTransaction([utxo], [recipient], [validGhost], Buffer.from('sign-test'));
+    const view = '0164ba23d5aa1953132bc0bf5d12d0af7e66de2ba8773701ef135e015f24bb0b';
+    const seed = Buffer.alloc(32, 7);
+    const pub = Buffer.from(ed25519.getPublicKey(seed));
+    const expandedHex = Buffer.concat([seed, pub]).toString('hex');
+    const canonicalHex = Buffer.from(numberToBytesLE(ed.setBytesWithClamping(sha512Hash(seed).subarray(0, 32)), 32)).toString('hex');
+
+    const signedSeed = signSafeTransaction(tx, [view], seed.toString('hex'), 0, false);
+    const signedExpanded = signSafeTransaction(tx, [view], expandedHex, 0, false);
+    const signedCanonical = signSafeTransaction(tx, [view], canonicalHex, 0, true);
+    expect(signedExpanded).toBe(signedSeed);
+    expect(signedCanonical).toBe(signedSeed);
+
+    // Second multisig signer preserves signer 0's signature and computes payload hash on unsigned tx.
+    const partiallySigned = decodeSafeTransaction(signedSeed);
+    const secondSeed = Buffer.alloc(32, 9);
+    const fullySignedRaw = signSafeTransaction(partiallySigned, [view], secondSeed.toString('hex'), 1, false);
+    const fullySigned = decodeSafeTransaction(fullySignedRaw);
+    expect(Object.keys(fullySigned.signatureMap![0])).toEqual(['0', '1']);
+    expect(fullySigned.signatureMap![0][0]).toBe(partiallySigned.signatureMap![0][0]);
+    expect(Object.keys(partiallySigned.signatureMap![0])).toEqual(['0']);
+
+    expect(() => signSafeTransaction(tx, [], seed.toString('hex'))).toThrow('invalid views length');
+    expect(() => signSafeTransaction(tx, ['bad'], seed.toString('hex'))).toThrow('invalid view key');
+    expect(() => signSafeTransaction(tx, [view], 'short')).toThrow('invalid spend private key');
+    expect(() => signSafeTransaction(tx, [view], 'ff'.repeat(32), 0, true)).toThrow('invalid scalar encoding');
+    expect(() => signSafeTransaction(tx, [view], seed.toString('hex'), -1)).toThrow('invalid signer index');
+  });
+
+  it('encodes returnTo and rejects ambiguous or empty payment destinations in buildMixinOneSafePaymentUri', () => {
+    const returnTo = 'https://example.com/callback?order=123&status=ok';
+    const uri = buildMixinOneSafePaymentUri({ uuid: userID, returnTo, trace: userID });
+    expect(new URL(uri).searchParams.get('return_to')).toBe(encodeURIComponent(returnTo));
+
+    const xinMember = getMainnetAddressFromSeed(Buffer.alloc(64, 1));
+    expect(() => buildMixinOneSafePaymentUri({ threshold: 1 })).toThrow('fail to get payment destination address');
+    expect(() => buildMixinOneSafePaymentUri({ xinMembers: [xinMember], uuidMembers: [userID], threshold: 1 })).toThrow('cannot specify both xinMembers and uuidMembers');
+  });
+
+  it('deduplicates outputs and enforces recipient, asset, and input-count boundaries in getUnspentOutputsForRecipients', () => {
+    const recipient = buildSafeTransactionRecipient([userID], 1, '1');
+    expect(() => getUnspentOutputsForRecipients([output('unspent', '1', 0)], [])).toThrow('empty recipients');
+
+    const dup = output('unspent', '0.6', 0);
+    expect(() => getUnspentOutputsForRecipients([dup, dup], [recipient])).toThrow('insufficient total input outputs');
+
+    const otherAsset = { ...output('unspent', '0.6', 1), kernel_asset_id: xinAsset };
+    expect(() => getUnspentOutputsForRecipients([dup, otherAsset], [recipient])).toThrow('inconsistent asset');
+
+    const many = Array.from({ length: SliceCountLimit + 1 }, (_, i) => output('unspent', '0.001', i));
+    expect(() => getUnspentOutputsForRecipients(many, [buildSafeTransactionRecipient([userID], 1, '1')])).toThrow('too many inputs');
   });
 });

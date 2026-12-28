@@ -82,6 +82,9 @@ describe('inscription operation extras', () => {
     expect(() => decodeInscriptionOperationExtra(Buffer.from(JSON.stringify({ operation: 'distribute', sequence: 0 })))).toThrow('unknown inscription operation');
     expect(() => decodeInscriptionOperationExtra(Buffer.from(JSON.stringify({ operation: 'distribute', sequence: 'x' })))).toThrow('unknown inscription operation');
     expect(() => decodeInscriptionOperationExtra(Buffer.from(JSON.stringify({ distribute: 'distribute', sequence: 'x' })))).toThrow('unknown inscription operation');
+    expect(() => decodeInscriptionOperationExtra(Buffer.from(JSON.stringify({ distribute: 'distribute', sequence: -1 })))).toThrow('unknown inscription operation');
+    expect(() => decodeInscriptionOperationExtra(Buffer.from(JSON.stringify({ operation: 'occupy', sequence: -2 })))).toThrow('unknown inscription operation');
+    expect(() => decodeInscriptionOperationExtra('zz')).toThrow('invalid inscription operation extra');
     expect(() => decodeInscriptionOperationExtra(Buffer.from(JSON.stringify({ version: 2, mode: 1 })))).toThrow('unknown inscription operation');
   });
 });
@@ -132,6 +135,15 @@ describe('getInscriptionOutput', () => {
     const safeOutputs = vi.fn(async () => [inscriptionOutput(0)]);
 
     await expect(getInscriptionOutput({ safeOutputs } as unknown as InscriptionUtxoClient, 'dd'.repeat(32))).rejects.toThrow('unspent inscription output not found');
+  });
+
+  it('rejects invalid limits and breaks out of stagnant pagination', async () => {
+    const safeOutputs = vi.fn(async () => [inscriptionOutput(5), inscriptionOutput(5)]);
+
+    await expect(getInscriptionOutput({ safeOutputs } as unknown as InscriptionUtxoClient, 'dd'.repeat(32), { limit: 0 })).rejects.toThrow('invalid limit');
+    await expect(getInscriptionOutput({ safeOutputs } as unknown as InscriptionUtxoClient, 'dd'.repeat(32), { limit: 501 })).rejects.toThrow('invalid limit');
+    await expect(getInscriptionOutput({ safeOutputs } as unknown as InscriptionUtxoClient, 'dd'.repeat(32), { limit: 2 })).rejects.toThrow('unspent inscription output not found');
+    expect(safeOutputs).toHaveBeenCalledTimes(2);
   });
 });
 

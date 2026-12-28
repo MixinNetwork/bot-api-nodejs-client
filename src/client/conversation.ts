@@ -1,7 +1,8 @@
+import { v4 as uuid } from 'uuid';
 import type { AxiosInstance } from 'axios';
 import type Keystore from './types/keystore';
 import type { ConversationRequest, ConversationResponse, ConversationAction, ParticipantRequest } from './types/conversation';
-import { uniqueConversationID } from './utils/uniq';
+import { groupConversationID, uniqueConversationID } from './utils/uniq';
 import { buildClient } from './utils/client';
 import { uuidParam } from './utils/path';
 
@@ -49,13 +50,25 @@ export const ConversationKeystoreClient = (axiosInstance: AxiosInstance, keystor
     createContact: createContactConversation,
 
     /** Create a new group for the first time */
-    createGroup: (conversationID: string, name: string, participant: ParticipantRequest[]) =>
-      createConversation({
+    createGroup: (conversationID: string, name: string, participant: ParticipantRequest[], announcement?: string, randomID?: string) => {
+      const resolvedRandomID = randomID ?? (conversationID ? undefined : uuid());
+      const resolvedConversationID =
+        conversationID ||
+        groupConversationID(
+          keystore.app_id,
+          name,
+          participant.map(p => p.user_id),
+          resolvedRandomID!,
+        );
+      return createConversation({
         category: 'GROUP',
-        conversation_id: conversationID,
+        conversation_id: resolvedConversationID,
         name,
         participants: participant,
-      }),
+        ...(announcement !== undefined ? { announcement } : {}),
+        ...(resolvedRandomID !== undefined ? { random_id: resolvedRandomID } : {}),
+      });
+    },
 
     /** Join a group by codeID */
     joinGroup: async (codeID: string): Promise<ConversationResponse> => axiosInstance.post<unknown, ConversationResponse>(`/conversations/${uuidParam(codeID, 'code')}/join`),

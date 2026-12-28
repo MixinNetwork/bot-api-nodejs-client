@@ -1,5 +1,5 @@
-import { Input, Output } from './mixin_transaction';
-import { UtxoState } from './utxo';
+import type { Aggregated, Input, Output } from './mixin_transaction';
+import type { UtxoState } from './utxo';
 
 export type MultisigInitAction = 'sign' | 'unlock';
 
@@ -43,11 +43,11 @@ export interface MultisigRequestResponse {
   user_id: string;
   asset_id: string;
   amount: string;
-  threshold: string;
-  senders: string;
+  threshold: number;
+  senders: string[];
   receivers: string[];
   signers: string[];
-  memo: string[];
+  memo: string;
   action: MultisigInitAction;
   state: MultisigState;
   transaction_hash: string;
@@ -64,7 +64,7 @@ export interface MultisigTransaction {
   asset: string;
   inputs: Input[];
   outputs: Output[];
-  extra: string;
+  extra: string | Buffer;
 }
 
 export interface SafeTransaction {
@@ -76,6 +76,7 @@ export interface SafeTransaction {
   extra: Buffer;
   references: string[];
   signatureMap?: Record<number, string>[];
+  aggregatedSignature?: Aggregated;
 }
 
 export interface SafeMultisigsReceiver {
@@ -99,6 +100,7 @@ export interface SafeMultisigsResponse {
   senders_hash: string;
   senders_threshold: number;
   signers: string[];
+  revoked_by: string;
   extra: string;
   raw_transaction: string;
   created_at: string;

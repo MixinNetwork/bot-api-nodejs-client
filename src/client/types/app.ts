@@ -2,8 +2,8 @@ export interface AppResponse {
   type: 'app';
   app_id: string;
   app_number: string;
-  redirect_url: string;
-  home_url: string;
+  redirect_uri: string;
+  home_uri: string;
   name: string;
   icon_url: string;
   description: string;

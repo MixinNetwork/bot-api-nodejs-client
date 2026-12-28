@@ -7,8 +7,8 @@ export interface CircleResponse {
 }
 
 export interface CircleRequest {
-  offset: string;
-  limit: number;
+  offset?: string;
+  limit?: number;
 }
 
 export interface CircleConversationResponse {

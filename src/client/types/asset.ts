@@ -25,6 +25,13 @@ export interface AssetCommonResponse {
   reserve: string;
   precision: number;
   withdrawal_memo_possibility: 'negative' | 'positive' | 'possible';
+  fee_asset_id?: string;
+  dust?: string;
+  level?: number;
+  kernel_asset_id?: string;
+  price_updated_at?: string;
+  primitive_asset_id?: string;
+  collection_hash?: string;
 }
 
 // fields for

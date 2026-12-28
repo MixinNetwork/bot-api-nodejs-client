@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 import type { MultisigTransaction, SafeUtxoOutput, UtxoOutput } from '../types';
 import { Encoder, magic } from './encoder';
+import { hashParam } from './path';
 
 export const TxVersion = 0x02;
 
@@ -19,7 +20,7 @@ export const encodeTx = (tx: MultisigTransaction) => {
 
   enc.write(magic);
   enc.write(Buffer.from([0x00, tx.version]));
-  enc.write(Buffer.from(tx.asset, 'hex'));
+  enc.write(Buffer.from(hashParam(tx.asset), 'hex'));
 
   enc.writeInt(tx.inputs.length);
   tx.inputs.forEach(input => {
@@ -31,7 +32,7 @@ export const encodeTx = (tx: MultisigTransaction) => {
     enc.encodeOutput(output);
   });
 
-  const extra = Buffer.from(tx.extra);
+  const extra = Buffer.isBuffer(tx.extra) ? tx.extra : Buffer.from(tx.extra);
   enc.writeInt(extra.byteLength);
   enc.write(extra);
 

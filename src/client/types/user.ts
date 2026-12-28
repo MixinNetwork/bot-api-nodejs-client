@@ -1,4 +1,4 @@
-export type Operation = 'ADD' | 'REMOVE' | 'BLOCK' | 'UNBLOCK';
+export type Operation = 'ADD' | 'REMOVE' | 'BLOCK' | 'UNBLOCK' | 'UPDATE';
 
 export interface UserResponse {
   type: 'user';
@@ -21,6 +21,7 @@ export interface AuthenticationUserResponse extends UserResponse {
   session_id: string;
   pin_token: string;
   pin_token_base64: string;
+  server_public_key?: string;
   code_id: string;
   code_url: string;
   device_status: string;

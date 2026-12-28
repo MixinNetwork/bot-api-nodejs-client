@@ -14,7 +14,7 @@ import type {
   SafeWithdrawalFee,
   SequencerTransactionRequest,
 } from './types';
-import { signEd25519PIN, signSafeRegistration, transferInscription, type SafeTransferInscriptionRequest } from './utils';
+import { isSpendPrivateSum, signEd25519PIN, signSafeRegistration, transferInscription, type SafeTransferInscriptionRequest } from './utils';
 import { buildClient } from './utils/client';
 import { UtxoKeystoreClient } from './utxo';
 import { hashParam, uuidOrHashParam, uuidParam } from './utils/path';
@@ -22,7 +22,7 @@ import { hashParam, uuidOrHashParam, uuidParam } from './utils/path';
 export const SafeKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => ({
   /** If you want to register safe user, you need to upgrade TIP PIN first. */
   register: (user_id: string, tipPin: string, priv: Buffer): Promise<AuthenticationUserResponse> => {
-    const data = signSafeRegistration(user_id, tipPin, priv);
+    const data = signSafeRegistration(user_id, tipPin, priv, isSpendPrivateSum(keystore));
     data.pin_base64 = signEd25519PIN(data.pin_base64, keystore);
     return axiosInstance.post<unknown, AuthenticationUserResponse>('/safe/users', data);
   },
@@ -42,7 +42,7 @@ export const SafeKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keyst
 
   createDeposit: (chain_id: string) => axiosInstance.post<unknown, SafeDepositEntryResponse[]>('/safe/deposit/entries', { chain_id }),
 
-  pendingDeposits: (params: SafePendingDepositRequest): Promise<SafePendingDepositResponse[]> =>
+  pendingDeposits: (params?: SafePendingDepositRequest): Promise<SafePendingDepositResponse[]> =>
     axiosInstance.get<unknown, SafePendingDepositResponse[]>(`/safe/deposits`, { params }),
 
   /**
@@ -74,7 +74,11 @@ export const SafeKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keyst
   transferInscription: (data: SafeTransferInscriptionRequest): Promise<SequencerTransactionRequest[]> => {
     const spendPrivateKey = data.spendPrivateKey ?? (keystore as { spend_private_key?: string } | undefined)?.spend_private_key;
     if (!spendPrivateKey) return Promise.reject(new Error('spend private key is required, set it in the keystore or pass spendPrivateKey'));
-    return transferInscription(UtxoKeystoreClient(axiosInstance), { ...data, spendPrivateKey });
+    return transferInscription(UtxoKeystoreClient(axiosInstance), {
+      ...data,
+      spendPrivateKey,
+      isSpendPrivateSum: data.isSpendPrivateSum ?? isSpendPrivateSum(keystore),
+    });
   },
 });
 export const SafeClient = buildClient(SafeKeystoreClient);

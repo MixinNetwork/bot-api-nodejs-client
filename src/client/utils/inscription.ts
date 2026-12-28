@@ -27,7 +27,15 @@ export interface InscriptionUtxoClient {
 export const buildInscriptionOperationExtra = (operation: InscriptionOperation): Buffer => Buffer.from(JSON.stringify(operation), 'utf8');
 
 export const decodeInscriptionOperationExtra = (extra: Buffer | string): InscriptionOperation => {
-  const data = typeof extra === 'string' ? Buffer.from(extra, 'hex') : extra;
+  let data: Buffer;
+  if (typeof extra === 'string') {
+    if (extra.length % 2 !== 0 || (extra.length > 0 && !/^[0-9a-fA-F]+$/.test(extra))) {
+      throw new Error('invalid inscription operation extra');
+    }
+    data = Buffer.from(extra, 'hex');
+  } else {
+    data = extra;
+  }
   let operation: unknown;
   try {
     operation = JSON.parse(data.toString('utf8'));
@@ -38,8 +46,8 @@ export const decodeInscriptionOperationExtra = (extra: Buffer | string): Inscrip
 
   const op = operation as Record<string, unknown>;
   if (op.operation === 'inscribe' && typeof op.recipient === 'string') return operation as InscriptionInscribe;
-  if (op.distribute === 'distribute' && Number.isInteger(op.sequence)) return operation as InscriptionDistribute;
-  if (op.operation === 'occupy' && Number.isInteger(op.sequence)) return operation as InscriptionOccupy;
+  if (op.distribute === 'distribute' && Number.isInteger(op.sequence) && (op.sequence as number) >= 0) return operation as InscriptionDistribute;
+  if (op.operation === 'occupy' && Number.isInteger(op.sequence) && (op.sequence as number) >= 0) return operation as InscriptionOccupy;
   if (op.version === 1 && (op.mode === InscriptionModeInstant || op.mode === InscriptionModeDone)) return operation as InscriptionDeploy;
   throw new Error('unknown inscription operation');
 };
@@ -52,8 +60,12 @@ export interface InscriptionOutputRequest {
 
 export const getInscriptionOutput = async (utxo: InscriptionUtxoClient, inscriptionHash: string, request: InscriptionOutputRequest = {}): Promise<SafeUtxoOutput> => {
   const { members, threshold, limit = 500 } = request;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+    throw new Error(`invalid limit: ${limit}`);
+  }
 
   let offset: number | undefined;
+  const seenOffsets = new Set<number>();
   for (;;) {
     const outputs = await utxo.safeOutputs({
       members,
@@ -67,7 +79,12 @@ export const getInscriptionOutput = async (utxo: InscriptionUtxoClient, inscript
     if (found) return found;
 
     if (outputs.length < limit) break;
-    offset = outputs[outputs.length - 1].sequence;
+    const nextOffset = outputs[outputs.length - 1].sequence;
+    if (!Number.isInteger(nextOffset) || nextOffset === offset || seenOffsets.has(nextOffset)) {
+      break;
+    }
+    seenOffsets.add(nextOffset);
+    offset = nextOffset;
   }
 
   throw new Error(`unspent inscription output not found: ${inscriptionHash}`);
@@ -79,6 +96,7 @@ export interface TransferInscriptionParams {
   receivers: string[];
   threshold: number;
   spendPrivateKey: string;
+  isSpendPrivateSum?: boolean;
   memo?: string;
   signerIndex?: number;
   request_id?: string;
@@ -118,8 +136,26 @@ export const transferInscription = async (utxo: InscriptionUtxoClient, params: T
   const raw = encodeSafeTransaction(tx);
 
   const verified = await utxo.verifyTransaction([{ raw, request_id }]);
-  if (!verified[0]?.views || verified[0].views.length < tx.inputs.length) throw new Error('invalid views to sign the inscription transaction');
+  if (!Array.isArray(verified) || verified.length !== 1 || !verified[0]?.views || verified[0].views.length !== tx.inputs.length) {
+    throw new Error('invalid views to sign the inscription transaction');
+  }
+  if (verified[0].request_id && verified[0].request_id !== request_id) {
+    throw new Error(`unexpected verification request ID ${verified[0].request_id}`);
+  }
+  if (verified[0].state && verified[0].state !== 'unspent') {
+    throw new Error(`unexpected verification state ${verified[0].state}`);
+  }
 
-  const signedRaw = signSafeTransaction(tx, verified[0].views, params.spendPrivateKey, params.signerIndex ?? 0);
-  return utxo.sendTransactions([{ raw: signedRaw, request_id }]);
+  const signedRaw = signSafeTransaction(tx, verified[0].views, params.spendPrivateKey, params.signerIndex ?? 0, params.isSpendPrivateSum);
+  const sent = await utxo.sendTransactions([{ raw: signedRaw, request_id }]);
+  if (!Array.isArray(sent) || sent.length !== 1 || !sent[0]) {
+    throw new Error('invalid transaction submission response');
+  }
+  if (sent[0].request_id && sent[0].request_id !== request_id) {
+    throw new Error(`unexpected submission request ID ${sent[0].request_id}`);
+  }
+  if (sent[0].raw_transaction && sent[0].raw_transaction !== signedRaw) {
+    throw new Error(`sequencer returned a different raw transaction for ${request_id}`);
+  }
+  return sent;
 };

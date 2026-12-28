@@ -2,7 +2,7 @@ import md5 from 'md5';
 import { blake3 } from '@noble/hashes/blake3.js';
 import { sha3_256 } from '@noble/hashes/sha3.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
-import { stringify as uuidStringify, v4 as uuid } from 'uuid';
+import { parse as uuidParse, stringify as uuidStringify, v4 as uuid } from 'uuid';
 
 const toBytes = (data: Buffer) => new Uint8Array(data);
 
@@ -27,6 +27,18 @@ export const uniqueObjectID = (...args: string[]): string => {
 export const uniqueConversationID = (userID: string, recipientID: string): string => {
   const [minId, maxId] = [userID, recipientID].sort();
   return uniqueObjectID(minId, maxId);
+};
+
+/** Generate a deterministic group conversation id, matching Go SDK GroupConversationId */
+export const groupConversationID = (ownerID: string, groupName: string, participants: string[], randomID: string): string => {
+  const normalizedRandomID = uuidStringify(uuidParse(randomID));
+  let gid = uniqueConversationID(ownerID, groupName);
+  gid = uniqueConversationID(gid, normalizedRandomID);
+  const sorted = [...participants].sort();
+  for (const participant of sorted) {
+    gid = uniqueConversationID(gid, participant);
+  }
+  return gid;
 };
 export const newHash = (data: Buffer) => Buffer.from(sha3_256.create().update(toBytes(data)).digest());
 

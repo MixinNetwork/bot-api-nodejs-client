@@ -429,7 +429,7 @@ describe('legacy multisig utilities', () => {
     expect(getTotalBalanceFromOutputs(outputs).toString()).toBe('0.3');
   });
 
-  it('validates transaction versions and omits outputs without a mask', () => {
+  it('validates transaction versions, preserves Buffer extra, and omits outputs without a mask', () => {
     const transaction = {
       version: 2,
       asset: '66'.repeat(32),
@@ -443,5 +443,137 @@ describe('legacy multisig utilities', () => {
 
     expect(buildMultiSigsTransaction(transaction)).toMatch(/^77770002/);
     expect(() => buildMultiSigsTransaction({ ...transaction, version: 1 })).toThrow('Invalid Version');
+
+    const binaryExtra = Buffer.from('4e464f000001ab', 'hex');
+    const rawWithBuf = buildMultiSigsTransaction({ ...transaction, extra: binaryExtra });
+    expect(rawWithBuf).toContain(`0007${binaryExtra.toString('hex')}`);
+    expect(rawWithBuf).not.toContain(Buffer.from(binaryExtra.toString('hex')).toString('hex'));
+  });
+});
+
+describe('Phase 2 binary codec hardening', () => {
+  it('round-trips input.genesis as hex bytes without UTF-8 double encoding', () => {
+    const input: Input = {
+      hash: '11'.repeat(32),
+      index: 0,
+      genesis: 'deadbeef010203',
+    };
+    const encoder = new Encoder(Buffer.alloc(0));
+    encoder.encodeInput(input);
+    const decoded = new Decoder(encoder.buffer()).decodeInput();
+    expect(decoded).toEqual(input);
+
+    expect(() => new Encoder(Buffer.alloc(0)).encodeInput({ ...input, genesis: 'abc' })).toThrow('invalid input genesis');
+    expect(() => new Encoder(Buffer.alloc(0)).encodeInput({ ...input, genesis: 'zzzz' })).toThrow('invalid input genesis');
+  });
+
+  it('encodes and decodes aggregated signatures with ordinary, sparse, and empty signer masks', () => {
+    const signature = 'ab'.repeat(64);
+    for (const signers of [[], [0, 1, 2, 5, 8], [0, 100], [1, 500, 1000]]) {
+      const encoder = new Encoder(Buffer.alloc(0));
+      encoder.encodeAggregatedSignature({ signature, signers });
+      const decoder = new Decoder(encoder.buffer());
+      expect(decoder.readInt()).toBe(0xffff);
+      expect(decoder.readInt()).toBe(0xff01);
+      expect(decoder.decodeAggregatedSignature()).toEqual({ signature, signers });
+      expect(decoder.buf).toHaveLength(0);
+    }
+
+    // Sparse encoding check: for [0, 100], max/8 + 1 = 13 > signers.length * 2 = 4 => sparse mask (0x01) with count 2.
+    const sparseEnc = new Encoder(Buffer.alloc(0));
+    sparseEnc.encodeAggregatedSignature({ signature, signers: [0, 100] });
+    const sparseBuf = sparseEnc.buffer();
+    expect(sparseBuf[4 + 64]).toBe(0x01);
+    expect(sparseBuf.readUInt16BE(4 + 64 + 1)).toBe(2);
+
+    expect(() => new Encoder(Buffer.alloc(0)).encodeAggregatedSignature({ signature: 'ab'.repeat(32), signers: [0] })).toThrow('invalid aggregated signature');
+    expect(() => new Encoder(Buffer.alloc(0)).encodeAggregatedSignature({ signature, signers: [2, 1] })).toThrow('signers not sorted');
+    expect(() => new Encoder(Buffer.alloc(0)).encodeAggregatedSignature({ signature, signers: [1, 1] })).toThrow('signers not sorted');
+  });
+
+  it('round-trips a v5 safe transaction with aggregated signatures (ordinary and sparse)', () => {
+    for (const signers of [
+      [0, 1, 3],
+      [0, 200],
+    ]) {
+      const tx = {
+        version: 5,
+        asset: 'aa'.repeat(32),
+        inputs: [{ hash: '11'.repeat(32), index: 0 }],
+        outputs: [{ type: 0, amount: '1', keys: ['22'.repeat(32)], mask: '33'.repeat(32), script: 'fffe01' }],
+        references: [],
+        extra: Buffer.from('agg'),
+        signatureMap: [],
+        aggregatedSignature: { signature: 'cd'.repeat(64), signers },
+      };
+      const raw = encodeSafeTransaction(tx);
+      const decoded = decodeSafeTransaction(raw);
+      expect(decoded.aggregatedSignature).toEqual(tx.aggregatedSignature);
+      expect(decoded.signatureMap).toEqual([]);
+      expect(encodeSafeTransaction(decoded)).toBe(raw);
+      expect(encodeSafeTransaction(decoded, [])).not.toBe(raw);
+    }
+  });
+
+  it('validates fixed-length hex fields and limits in Encoder', () => {
+    expect(() => new Encoder(Buffer.alloc(0)).encodeInput({ hash: 'bad', index: 0 })).toThrow('invalid input hash');
+    expect(() => new Encoder(Buffer.alloc(0)).encodeInput({ hash: '11'.repeat(32), index: 1025 })).toThrow('invalid input index');
+    expect(() =>
+      new Encoder(Buffer.alloc(0)).encodeInput({
+        hash: '11'.repeat(32),
+        index: 0,
+        deposit: { chain: 'bad', asset: 'a', transaction: 't', index: 0n, amount: '1' },
+      }),
+    ).toThrow('invalid deposit chain');
+    expect(() => new Encoder(Buffer.alloc(0)).encodeOutput({ amount: '1', keys: [], script: 'abc' })).toThrow('invalid output script');
+    expect(() => new Encoder(Buffer.alloc(0)).encodeOutput({ amount: '1', keys: Array(257).fill('11'.repeat(32)) })).toThrow('too many output keys');
+    expect(() => new Encoder(Buffer.alloc(0)).encodeSignature({ 0: 'bad' })).toThrow('invalid signature');
+  });
+
+  it('rejects truncated buffers, bad headers, malformed magic, duplicate signatures, trailing bytes, and non-canonical encodings', () => {
+    expect(() => new Decoder(Buffer.alloc(10)).decodeInput()).toThrow('unexpected end of buffer');
+    expect(() => new Decoder(Buffer.alloc(10)).decodeOutput()).toThrow('unexpected end of buffer');
+    expect(() => decodeSafeTransaction('not-hex')).toThrow('invalid raw transaction hex');
+    expect(() => decodeSafeTransaction('777')).toThrow('invalid raw transaction hex');
+
+    const baseTx = {
+      version: 5,
+      asset: 'aa'.repeat(32),
+      inputs: [{ hash: '11'.repeat(32), index: 0 }],
+      outputs: [{ type: 0, amount: '1', keys: ['22'.repeat(32)], mask: '33'.repeat(32), script: 'fffe01' }],
+      references: [],
+      extra: Buffer.alloc(0),
+      signatureMap: [{ 0: '44'.repeat(64) }],
+    };
+    const validRaw = encodeSafeTransaction(baseTx);
+    expect(encodeSafeTransaction(decodeSafeTransaction(validRaw))).toBe(validRaw);
+
+    // Non-zero byte 2 in header (77770105...)
+    expect(() => decodeSafeTransaction(`77770105${validRaw.slice(8)}`)).toThrow('invalid version');
+    // Truncated raw transaction
+    expect(() => decodeSafeTransaction(validRaw.slice(0, validRaw.length - 4))).toThrow('unexpected end of buffer');
+    // Trailing bytes
+    expect(() => decodeSafeTransaction(`${validRaw}00`)).toThrow('unexpected trailing bytes');
+    // Malformed magic prefix inside input (replace 0000 after genesis length with dead)
+    const badMagic = Buffer.from(validRaw, 'hex');
+    const depositMagicOffset = 4 + 32 + 2 + 32 + 2 + 2;
+    badMagic[depositMagicOffset] = 0xde;
+    badMagic[depositMagicOffset + 1] = 0xad;
+    expect(() => decodeSafeTransaction(badMagic.toString('hex'))).toThrow('malformed magic prefix');
+
+    // Duplicate signature index in decodeSignature
+    const dupSig = Buffer.concat([Buffer.from('0002', 'hex'), Buffer.from('0000', 'hex'), Buffer.alloc(64, 1), Buffer.from('0000', 'hex'), Buffer.alloc(64, 2)]);
+    expect(() => new Decoder(dupSig).decodeSignature()).toThrow('duplicate signature index');
+
+    // Non-canonical unsorted signature map in raw transaction
+    const sigEnc = new Encoder(Buffer.alloc(0));
+    sigEnc.writeInt(2);
+    sigEnc.writeUint16(1);
+    sigEnc.write(Buffer.alloc(64, 1));
+    sigEnc.writeUint16(0);
+    sigEnc.write(Buffer.alloc(64, 2));
+    const unsignedRaw = encodeSafeTransaction(baseTx, []);
+    const unsortedRaw = `${unsignedRaw.slice(0, -4)}0001${sigEnc.hex()}`;
+    expect(() => decodeSafeTransaction(unsortedRaw)).toThrow('non-canonical transaction encoding');
   });
 });

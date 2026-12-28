@@ -15,28 +15,28 @@ export interface NetworkChainResponse {
   name: string;
   symbol: string;
   icon_url: string;
-  managed_block_height: string;
-  deposit_block_height: string;
-  external_block_height: string;
+  managed_block_height: number;
+  deposit_block_height: number;
+  external_block_height: number;
   threshold: number;
   withdrawal_timestamp: string;
-  withdrawal_pending_count: string;
+  withdrawal_pending_count: number;
   withdrawal_fee: string;
-  is_synchronized: string;
+  is_synchronized: boolean;
 }
 
-// for GET /network/assets/:id only
+// for GET /network/assets/:id, GET /network/assets/top, GET /network/assets/search/:q
 export interface NetworkAssetResponse extends AssetCommonResponse {
   kernel_asset_id: string;
-  amount: string;
-  fee: string;
-  snapshots_count: number;
+  amount?: string;
+  fee?: string;
+  snapshots_count?: number;
 }
 
 export interface NetworkPriceResponse {
   type: string;
-  price_btc: number;
-  price_usd: number;
+  price_btc: string;
+  price_usd: string;
 }
 
 export interface NetworkSnapshotAsset {
@@ -50,7 +50,7 @@ export interface NetworkSnapshotAsset {
 
 export interface NetworkSnapshotResponse {
   type: 'snapshot';
-  amount: number;
+  amount: string;
   asset: NetworkSnapshotAsset;
   created_at: string;
   snapshot_id: string;
@@ -75,8 +75,8 @@ export interface ExternalTransactionResponse {
   amount: string;
   destination: string;
   tag: string;
-  confirmations: string;
-  threshold: string;
+  confirmations: number;
+  threshold: number;
 }
 
 export interface ExchangeRateResponse {
@@ -87,7 +87,7 @@ export interface ExchangeRateResponse {
 export interface CheckAddressResponse {
   destination: string;
   tag: string;
-  fee: string;
+  fee?: string;
 }
 
 export interface CheckAddressRequest {

@@ -73,7 +73,7 @@ export interface CollectibleTransactionRequest {
 }
 
 export interface CollectibleTransactionResponse {
-  type: '';
+  type: 'non_fungible_request';
   request_id: string;
   user_id: string;
   token_id: string;
@@ -82,7 +82,7 @@ export interface CollectibleTransactionResponse {
   senders_threshold: number;
   receivers: string[];
   receivers_threshold: number;
-  signers: string;
+  signers: string[];
   action: string;
   state: string;
   transaction_hash: string;

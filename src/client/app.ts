@@ -78,16 +78,17 @@ export const AppKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keysto
   /** Removing from your share list */
   unfavorite: async (appID: string): Promise<any> => axiosInstance.post<unknown, any>(`/apps/${uuidParam(appID, 'app')}/unfavorite`),
 
-  // Migrate app to receiver id with the keystore of this app
+  // Migrate app to receiver id with the keystore of this app (or another owned targetAppID)
   // pin is the spend private key of this app
-  migrate: async (pin: string, receiverID: string) => {
-    const appID = uuidParam(keystore.app_id, 'app');
-    const msg = getOwnershipTransferTipBody(receiverID);
+  migrate: async (pin: string, receiverID: string, targetAppID?: string) => {
+    const appID = uuidParam(targetAppID ?? keystore.app_id, 'app');
+    const receiver = uuidParam(receiverID, 'receiver');
+    const msg = getOwnershipTransferTipBody(receiver);
     const signedTipPin = signTipBody(pin, msg, isSpendPrivateSum(keystore));
     const pin_base64 = signEd25519PIN(signedTipPin, keystore);
     return axiosInstance.post<unknown, AppResponse>(`/apps/${appID}/transfer`, {
       pin_base64,
-      user_id: receiverID,
+      user_id: receiver,
     });
   },
 });

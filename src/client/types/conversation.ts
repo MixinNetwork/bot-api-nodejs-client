@@ -4,12 +4,22 @@ type ConversationCategory = 'CONTACT' | 'GROUP';
 type ConversationRole = 'ADMIN' | '';
 export type ConversationAction = 'ADD' | 'REMOVE' | 'ROLE';
 
-export interface ParticipantResponse {
-  type: 'participant';
+export interface ConversationParticipantResponse {
+  type?: 'participant';
+  user_id: string;
+  role: ConversationRole | 'OWNER';
+  created_at: string;
+}
+
+export interface ParticipantSessionResponse {
+  type: 'participant_session';
   user_id: string;
   session_id: string;
   public_key: string;
 }
+
+/** @deprecated Use ParticipantSessionResponse or ConversationParticipantResponse */
+export type ParticipantResponse = ParticipantSessionResponse;
 
 export interface ConversationResponse {
   type: 'conversation';
@@ -26,7 +36,8 @@ export interface ConversationResponse {
   mute_until: string;
   expire_in: number;
 
-  participant_sessions: ParticipantResponse[];
+  participants: ConversationParticipantResponse[];
+  participant_sessions: ParticipantSessionResponse[];
   circles: CircleConversationResponse[];
 }
 
@@ -41,4 +52,5 @@ export interface ConversationRequest {
   participants: ParticipantRequest[];
   name?: string;
   announcement?: string;
+  random_id?: string;
 }

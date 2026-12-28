@@ -1,8 +1,14 @@
 import { stringify } from 'uuid';
 import BigNumber from 'bignumber.js';
-import type { Input, Output } from '../types';
+import type { Aggregated, Input, Output } from '../types';
+import { MaximumEncodingInt, formatUnits } from './amount';
 import { magic } from './encoder';
-import { formatUnits } from './amount';
+
+const empty = Buffer.from([0x00, 0x00]);
+const DecoderInputIndexLimit = 1024;
+const DecoderSliceCountLimit = 256;
+const AggregatedSignatureOrdinaryMask = 0x00;
+const AggregatedSignatureSparseMask = 0x01;
 
 /** Decodes a safe integer, rejecting values above Number.MAX_SAFE_INTEGER. */
 export const bytesToInterger = (b: Buffer) => {
@@ -25,15 +31,27 @@ export class Decoder {
     this.buf = buf;
   }
 
+  private ensureAvailable(len: number) {
+    if (!Number.isInteger(len) || len < 0 || len > this.buf.length) {
+      throw new Error(`unexpected end of buffer: need ${len} bytes, have ${this.buf.length}`);
+    }
+  }
+
   subarray(start: number, end?: number) {
-    return this.buf.subarray(start, end);
+    const targetEnd = end ?? this.buf.length;
+    if (!Number.isInteger(start) || start < 0 || !Number.isInteger(targetEnd) || targetEnd < start || targetEnd > this.buf.length) {
+      throw new Error(`unexpected end of buffer: range [${start}, ${targetEnd}) exceeds ${this.buf.length}`);
+    }
+    return this.buf.subarray(start, targetEnd);
   }
 
   read(offset: number) {
+    this.ensureAvailable(offset);
     this.buf = this.buf.subarray(offset);
   }
 
   readByte() {
+    this.ensureAvailable(1);
     const value = this.buf.readUint8();
     this.read(1);
     return value;
@@ -41,54 +59,57 @@ export class Decoder {
 
   readBytes() {
     const len = this.readByte();
-    const value = this.buf.subarray(0, len).toString('hex');
-    this.read(len);
-    return value;
+    return this.readSubarray(len).toString('hex');
   }
 
   readBytesBuffer() {
     const len = this.readByte();
-    const value = this.buf.subarray(0, len);
-    this.read(len);
-    return value;
+    return this.readSubarray(len);
   }
 
   readSubarray(end: number) {
+    this.ensureAvailable(end);
     const value = this.buf.subarray(0, end);
     this.read(end);
     return value;
   }
 
   readInt() {
+    this.ensureAvailable(2);
     const value = this.buf.readUInt16BE();
     this.read(2);
     return value;
   }
 
   readUint32() {
+    this.ensureAvailable(4);
     const value = this.buf.readUInt32BE();
     this.read(4);
     return value;
   }
 
   readUInt64() {
+    this.ensureAvailable(8);
     const value = this.buf.readBigUInt64BE();
     this.read(8);
     return value;
   }
 
   readUUID() {
-    const value = this.buf.subarray(0, 16);
-    this.read(16);
-    return stringify(value);
+    return stringify(this.readSubarray(16));
+  }
+
+  readMagic() {
+    const prefix = this.readSubarray(2);
+    if (prefix.equals(magic)) return true;
+    if (prefix.equals(empty)) return false;
+    throw new Error(`malformed magic prefix: ${prefix.toString('hex')}`);
   }
 
   /** Decodes a safe integer. Use readBigInteger() for larger values. */
   readInteger() {
     const len = this.readInt();
-    const value = this.buf.subarray(0, len);
-    this.read(len);
-    return bytesToInterger(value);
+    return bytesToInterger(this.readSubarray(len));
   }
 
   readBigInteger() {
@@ -96,9 +117,9 @@ export class Decoder {
   }
 
   decodeInput() {
-    const hash = this.subarray(0, 32).toString('hex');
-    this.read(32);
+    const hash = this.readSubarray(32).toString('hex');
     const index = this.readInt();
+    if (index > DecoderInputIndexLimit) throw new Error(`invalid input index ${index}`);
     const input: Input = {
       hash,
       index,
@@ -106,20 +127,16 @@ export class Decoder {
 
     const lenGenesis = this.readInt();
     if (lenGenesis > 0) {
-      input.genesis = this.buf.subarray(0, lenGenesis).toString('hex');
-      this.read(lenGenesis);
+      input.genesis = this.readSubarray(lenGenesis).toString('hex');
     }
 
-    const depositPrefix = this.subarray(0, 2);
-    this.read(2);
-    if (depositPrefix.equals(magic)) {
-      const chain = this.subarray(0, 32).toString('hex');
-      this.read(32);
+    if (this.readMagic()) {
+      const chain = this.readSubarray(32).toString('hex');
       const assetLength = this.readInt();
       const asset = this.readSubarray(assetLength).toString();
       const transactionLength = this.readInt();
       const transaction = this.readSubarray(transactionLength).toString();
-      const index = this.readUInt64();
+      const depositIndex = this.readUInt64();
       // toFixed() renders plain decimals; toString() would give "1e-8" for dust.
       const amount = formatUnits(this.readBigInteger(), 8).toFixed();
 
@@ -127,14 +144,12 @@ export class Decoder {
         chain,
         asset,
         transaction,
-        index,
+        index: depositIndex,
         amount,
       };
     }
 
-    const mintPrefix = this.subarray(0, 2);
-    this.read(2);
-    if (mintPrefix.equals(magic)) {
+    if (this.readMagic()) {
       const groupLength = this.readInt();
       const group = this.readSubarray(groupLength).toString();
       const batch = this.readUInt64();
@@ -152,24 +167,20 @@ export class Decoder {
   }
 
   decodeOutput() {
-    const t = this.subarray(0, 2);
-    this.read(2);
+    const t = this.readSubarray(2);
     if (t.at(0) !== 0) throw new Error(`invalid output type ${t.at(0)}`);
     const type = t.at(1);
     const amount = this.readBigInteger();
 
     const lenKey = this.readInt();
+    if (lenKey > DecoderSliceCountLimit) throw new Error(`too many output keys ${lenKey}`);
     const keys = [];
     for (let i = 0; i < lenKey; i++) {
-      const key = this.subarray(0, 32).toString('hex');
-      this.read(32);
-      keys.push(key);
+      keys.push(this.readSubarray(32).toString('hex'));
     }
-    const mask = this.subarray(0, 32).toString('hex');
-    this.read(32);
+    const mask = this.readSubarray(32).toString('hex');
     const lenScript = this.readInt();
-    const script = this.buf.subarray(0, lenScript).toString('hex');
-    this.read(lenScript);
+    const script = this.readSubarray(lenScript).toString('hex');
 
     const output: Output = {
       type,
@@ -180,9 +191,7 @@ export class Decoder {
       script,
     };
 
-    const prefix = this.subarray(0, 2);
-    this.read(2);
-    if (prefix.equals(magic)) {
+    if (this.readMagic()) {
       const addressLength = this.readInt();
       const address = this.readSubarray(addressLength).toString();
       const tagLength = this.readInt();
@@ -201,10 +210,50 @@ export class Decoder {
     const sigs: Record<number, string> = {};
     for (let i = 0; i < len; i++) {
       const index = this.readInt();
-      const sig = this.buf.subarray(0, 64).toString('hex');
-      this.read(64);
-      sigs[index] = sig;
+      if (Object.prototype.hasOwnProperty.call(sigs, index)) {
+        throw new Error(`duplicate signature index ${index}`);
+      }
+      sigs[index] = this.readSubarray(64).toString('hex');
     }
     return sigs;
+  }
+
+  decodeAggregatedSignature(): Aggregated {
+    const signature = this.readSubarray(64).toString('hex');
+    const typ = this.readByte();
+    const signers: number[] = [];
+    if (typ === AggregatedSignatureSparseMask) {
+      const len = this.readInt();
+      for (let i = 0; i < len; i++) {
+        signers.push(this.readInt());
+      }
+    } else if (typ === AggregatedSignatureOrdinaryMask) {
+      const len = this.readInt();
+      const masks = this.readSubarray(len);
+      for (let i = 0; i < masks.length; i++) {
+        const ctr = masks[i];
+        for (let j = 0; j < 8; j++) {
+          const k = 1 << j;
+          if ((ctr & k) === k) {
+            signers.push(i * 8 + j);
+          }
+        }
+      }
+    } else {
+      throw new Error(`invalid mask type ${typ}`);
+    }
+
+    if (signers.length > MaximumEncodingInt) {
+      throw new Error(`too many aggregated signers ${signers.length}`);
+    }
+    let prev = -1;
+    for (const signer of signers) {
+      if (signer <= prev || signer > MaximumEncodingInt) {
+        throw new Error(`invalid aggregated signer order ${signer} <= ${prev}`);
+      }
+      prev = signer;
+    }
+
+    return { signers, signature };
   }
 }

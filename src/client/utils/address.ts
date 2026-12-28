@@ -116,6 +116,9 @@ export const parseMixAddress = (address: string): MixAddress | undefined => {
 };
 
 export const getMixAddressBuffer = (ma: MixAddress) => {
+  if (ma.uuidMembers.length > 0 && ma.xinMembers.length > 0) {
+    throw new Error('mix address cannot contain both uuidMembers and xinMembers');
+  }
   const isUUID = ma.uuidMembers.length > 0;
   const members = isUUID ? ma.uuidMembers : ma.xinMembers;
   if (members.length === 0 || members.length > 255) {

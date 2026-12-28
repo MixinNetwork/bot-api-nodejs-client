@@ -5,11 +5,13 @@
  * like Golang version https://pkg.go.dev/encoding/base64#Encoding
  */
 export const base64RawURLEncode = (raw: Buffer | Uint8Array | string): string => {
-  let buf = raw;
-  if (typeof raw === 'string') {
+  let buf: Buffer;
+  if (Buffer.isBuffer(raw)) {
+    buf = raw;
+  } else if (typeof raw === 'string') {
     buf = Buffer.from(raw);
-  } else if (raw instanceof Uint8Array) {
-    buf = Buffer.from(raw);
+  } else {
+    buf = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
   }
   if (buf.length === 0) {
     return '';
@@ -18,6 +20,10 @@ export const base64RawURLEncode = (raw: Buffer | Uint8Array | string): string =>
 };
 
 export const base64RawURLDecode = (raw: string | Buffer): Buffer => {
-  const data = raw.toString().replaceAll('-', '+').replaceAll('_', '/');
+  const str = raw.toString();
+  if (!/^[A-Za-z0-9_-]*$/.test(str) || str.length % 4 === 1) {
+    throw new Error('invalid raw url base64');
+  }
+  const data = str.replaceAll('-', '+').replaceAll('_', '/');
   return Buffer.from(data, 'base64');
 };

@@ -2,18 +2,20 @@ import { validate, v4 } from 'uuid';
 import BigNumber from 'bignumber.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { XINAssetID } from '../../constant';
-import type { Input, Output, GhostKey, PaymentParams, SafeTransaction, SafeTransactionRecipient, SafeUtxoOutput, MixAddress } from '../types';
-import { Encoder, magic } from './encoder';
+import type { Aggregated, Input, Output, GhostKey, PaymentParams, SafeTransaction, SafeTransactionRecipient, SafeUtxoOutput, MixAddress } from '../types';
+import { AggregatedSignaturePrefix, Encoder, magic } from './encoder';
 import { Decoder } from './decoder';
-import { formatUnits, IntegerPrecision, parseInteger } from './amount';
+import { formatUnits, IntegerPrecision, MaximumEncodingInt, parseInteger } from './amount';
 import { base64RawURLEncode } from './base64';
 import { TIPBodyForSequencerRegister } from './tip';
 import { getPublicFromMainnetAddress, buildMixAddress, parseMixAddress, getMainnetAddressFromSeed, MainAddressPrefix } from './address';
 import { encodeScript } from './multisigs';
-import { hashParam } from './path';
+import { hashParam, isHash } from './path';
+import { signTipBody } from './pin';
 import { blake3Hash, newHash, sha512Hash } from './uniq';
 import { edwards25519 as ed } from './ed25519';
 
+export const SliceCountLimit = 256;
 export const InputIndexLimit = 1024;
 export const ReferencesCountLimit = 16;
 export const ExtraSizeGeneralLimit = 256;
@@ -40,25 +42,27 @@ export const OutputTypeWithdrawalSubmit = 0xa1;
  */
 export const buildMixinOneSafePaymentUri = (params: PaymentParams) => {
   let address = '';
-  if (params.uuid && validate(params.uuid)) address = params.uuid;
-  else if (params.mainnetAddress && getPublicFromMainnetAddress(params.mainnetAddress)) address = params.mainnetAddress;
-  else if (params.mixAddress && parseMixAddress(params.mixAddress)) address = params.mixAddress;
-  else if (params.threshold) {
-    if (params.xinMembers)
-      address = buildMixAddress({
-        version: 2,
-        xinMembers: params.xinMembers,
-        uuidMembers: [],
-        threshold: params.threshold,
-      });
-    if (params.uuidMembers)
-      address = buildMixAddress({
-        version: 2,
-        xinMembers: [],
-        uuidMembers: params.uuidMembers,
-        threshold: params.threshold,
-      });
-  } else throw new Error('fail to get payment destination address');
+  if (params.uuid && validate(params.uuid)) {
+    address = params.uuid;
+  } else if (params.mainnetAddress && getPublicFromMainnetAddress(params.mainnetAddress)) {
+    address = params.mainnetAddress;
+  } else if (params.mixAddress && parseMixAddress(params.mixAddress)) {
+    address = params.mixAddress;
+  } else if (params.xinMembers?.length || params.uuidMembers?.length) {
+    if (params.xinMembers?.length && params.uuidMembers?.length) {
+      throw new Error('cannot specify both xinMembers and uuidMembers');
+    }
+    if (params.threshold === undefined) {
+      throw new Error('invalid threshold: undefined');
+    }
+    address = buildMixAddress({
+      version: 2,
+      xinMembers: params.xinMembers ?? [],
+      uuidMembers: params.uuidMembers ?? [],
+      threshold: params.threshold,
+    });
+  }
+  if (!address) throw new Error('fail to get payment destination address');
 
   const url = new URL(`https://mixin.one/pay/${address}`);
   const p = {
@@ -76,20 +80,24 @@ export const buildMixinOneSafePaymentUri = (params: PaymentParams) => {
   return url.toString();
 };
 
-export const signSafeRegistration = (user_id: string, tipPin: string, privateKey: Buffer) => {
-  const public_key = Buffer.from(ed25519.getPublicKey(new Uint8Array(privateKey))).toString('hex');
+export const signSafeRegistration = (user_id: string, tipPin: string, privateKey: Buffer, isSum = false) => {
+  if (privateKey.byteLength !== 32 && privateKey.byteLength !== 64) {
+    throw new Error('invalid private key length');
+  }
+  const seed = privateKey.subarray(0, 32);
+  const public_key = Buffer.from(ed25519.getPublicKey(new Uint8Array(seed))).toString('hex');
 
   const hash = newHash(Buffer.from(user_id));
-  let signData = ed25519.sign(new Uint8Array(hash), new Uint8Array(privateKey));
+  const signData = ed25519.sign(new Uint8Array(hash), new Uint8Array(seed));
   const signature = base64RawURLEncode(signData);
 
   const tipBody = TIPBodyForSequencerRegister(user_id, public_key);
-  signData = ed25519.sign(new Uint8Array(tipBody), Buffer.from(tipPin, 'hex'));
+  const pin_base64 = signTipBody(tipPin, tipBody, isSum);
 
   return {
     public_key,
     signature,
-    pin_base64: Buffer.from(signData).toString('hex'),
+    pin_base64,
   };
 };
 
@@ -108,15 +116,29 @@ const transactionUnits = (amount: string) => {
 };
 
 export const getUnspentOutputsForRecipients = (outputs: SafeUtxoOutput[], rs: SafeTransactionRecipient[], options: { includeInscriptions?: boolean } = {}) => {
+  if (rs.length === 0) throw new Error('empty recipients');
   // The kernel encodes each amount separately, so truncate each one before summing.
   const totalOutput = rs.reduce((prev, cur) => prev.plus(transactionUnits(cur.amount)), BigNumber('0'));
 
   let totalInput = BigNumber('0');
+  let asset = '';
+  const seen = new Set<string>();
   const utxos: SafeUtxoOutput[] = [];
   for (const o of outputs) {
     if (o.state !== 'unspent') continue;
     if (!options.includeInscriptions && o.inscription_hash) continue;
+    const key = o.output_id || `${o.transaction_hash}:${o.output_index}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    if (o.kernel_asset_id) {
+      const outputAsset = o.kernel_asset_id.toLowerCase();
+      if (asset && outputAsset !== asset) throw new Error('inconsistent asset in outputs');
+      asset = outputAsset;
+    }
+
     utxos.push(o);
+    if (utxos.length > SliceCountLimit) throw new Error(`too many inputs ${utxos.length}`);
     totalInput = totalInput.plus(transactionUnits(o.amount));
     if (totalInput.isLessThan(totalOutput)) continue;
 
@@ -152,12 +174,17 @@ export const buildSafeTransactionRecipient = (members: string[], threshold: numb
   };
 };
 
-export const encodeSafeTransaction = (tx: SafeTransaction, sigs: Record<number, string>[] = []) => {
+export const encodeSafeTransaction = (tx: SafeTransaction, sigs?: Record<number, string>[]) => {
+  if (tx.version !== TxVersionHashSignature) throw new Error(`invalid version ${tx.version}`);
+  if (tx.inputs.length > SliceCountLimit) throw new Error(`too many transaction inputs ${tx.inputs.length}`);
+  if (tx.outputs.length > SliceCountLimit) throw new Error(`too many transaction outputs ${tx.outputs.length}`);
+  if (tx.references.length > SliceCountLimit) throw new Error(`too many transaction references ${tx.references.length}`);
+
   const enc = new Encoder(Buffer.from([]));
 
   enc.write(magic);
   enc.write(Buffer.from([0x00, tx.version]));
-  enc.write(Buffer.from(tx.asset, 'hex'));
+  enc.write(Buffer.from(hashParam(tx.asset), 'hex'));
 
   enc.writeInt(tx.inputs.length);
   tx.inputs.forEach(input => {
@@ -171,65 +198,89 @@ export const encodeSafeTransaction = (tx: SafeTransaction, sigs: Record<number, 
 
   enc.writeInt(tx.references.length);
   tx.references.forEach(r => {
-    enc.write(Buffer.from(r, 'hex'));
+    enc.write(Buffer.from(hashParam(r), 'hex'));
   });
 
   const extra = Buffer.from(tx.extra);
+  checkStorageCapacity(extra);
   enc.writeUint32(extra.byteLength);
   enc.write(extra);
 
-  enc.writeInt(sigs.length);
-  sigs.forEach(s => {
-    enc.encodeSignature(s);
-  });
+  if (sigs === undefined && tx.aggregatedSignature) {
+    enc.encodeAggregatedSignature(tx.aggregatedSignature);
+  } else {
+    const signatureMap = sigs ?? tx.signatureMap ?? [];
+    if (signatureMap.length >= MaximumEncodingInt || signatureMap.length > SliceCountLimit) {
+      throw new Error(`too many transaction signatures ${signatureMap.length}`);
+    }
+    enc.writeInt(signatureMap.length);
+    signatureMap.forEach(s => {
+      enc.encodeSignature(s);
+    });
+  }
 
   return enc.buf.toString('hex');
 };
 
 export const decodeSafeTransaction = (raw: string): SafeTransaction => {
-  const dec = new Decoder(Buffer.from(raw, 'hex'));
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(raw)) {
+    throw new Error('invalid raw transaction hex');
+  }
+  const rawBuf = Buffer.from(raw, 'hex');
+  const dec = new Decoder(rawBuf);
 
-  const prefix = dec.subarray(0, 2);
-  if (!prefix.equals(magic)) throw new Error('invalid magic');
-  dec.read(3);
-
-  const version = dec.readByte();
+  const header = dec.readSubarray(4);
+  if (!header.subarray(0, 2).equals(magic)) throw new Error('invalid magic');
+  if (header[2] !== 0x00) throw new Error('invalid version');
+  const version = header[3];
   if (version !== TxVersionHashSignature) throw new Error('invalid version');
 
-  const asset = dec.subarray(0, 32).toString('hex');
-  dec.read(32);
+  const asset = dec.readSubarray(32).toString('hex');
 
   const lenInput = dec.readInt();
-  const inputs = [];
+  if (lenInput > SliceCountLimit) throw new Error(`too many transaction inputs ${lenInput}`);
+  const inputs: Input[] = [];
   for (let i = 0; i < lenInput; i++) {
     inputs.push(dec.decodeInput());
   }
 
   const lenOutput = dec.readInt();
-  const outputs = [];
+  if (lenOutput > SliceCountLimit) throw new Error(`too many transaction outputs ${lenOutput}`);
+  const outputs: Output[] = [];
   for (let i = 0; i < lenOutput; i++) {
     outputs.push(dec.decodeOutput());
   }
 
   const lenRefs = dec.readInt();
-  const references = [];
+  if (lenRefs > SliceCountLimit) throw new Error(`too many transaction references ${lenRefs}`);
+  const references: string[] = [];
   for (let i = 0; i < lenRefs; i++) {
-    const hash = dec.subarray(0, 32).toString('hex');
-    dec.read(32);
-    references.push(hash);
+    references.push(dec.readSubarray(32).toString('hex'));
   }
 
   const lenExtra = dec.readUint32();
-  const extra = dec.subarray(0, lenExtra);
-  dec.read(lenExtra);
+  if (lenExtra > ExtraSizeStorageCapacity) throw new Error(`invalid extra size ${lenExtra}`);
+  const extra = dec.readSubarray(lenExtra);
 
   const lenSigs = dec.readInt();
-  const signatureMap = [];
-  for (let i = 0; i < lenSigs; i++) {
-    signatureMap.push(dec.decodeSignature());
+  const signatureMap: Record<number, string>[] = [];
+  let aggregatedSignature: Aggregated | undefined;
+  if (lenSigs === MaximumEncodingInt) {
+    const prefix = dec.readInt();
+    if (prefix !== AggregatedSignaturePrefix) throw new Error(`invalid prefix ${prefix}`);
+    aggregatedSignature = dec.decodeAggregatedSignature();
+  } else {
+    if (lenSigs > SliceCountLimit) throw new Error(`too many transaction signatures ${lenSigs}`);
+    for (let i = 0; i < lenSigs; i++) {
+      signatureMap.push(dec.decodeSignature());
+    }
   }
 
-  return {
+  if (dec.buf.length !== 0) {
+    throw new Error(`unexpected trailing bytes: ${dec.buf.length}`);
+  }
+
+  const tx: SafeTransaction = {
     version,
     asset,
     extra,
@@ -237,7 +288,13 @@ export const decodeSafeTransaction = (raw: string): SafeTransaction => {
     outputs,
     references,
     signatureMap,
+    ...(aggregatedSignature ? { aggregatedSignature } : {}),
   };
+  const canonical = Buffer.from(encodeSafeTransaction(tx), 'hex');
+  if (!canonical.equals(rawBuf)) {
+    throw new Error('non-canonical transaction encoding');
+  }
+  return tx;
 };
 
 const checkStorageCapacity = (extra: Buffer) => {
@@ -264,7 +321,9 @@ export const buildSafeTransaction = (
   references: string[] = [],
 ): SafeTransaction => {
   if (utxos.length === 0) throw new Error('empty inputs');
+  if (utxos.length > SliceCountLimit) throw new Error(`too many inputs ${utxos.length}`);
   if (rs.length === 0) throw new Error('empty recipients');
+  if (rs.length > SliceCountLimit) throw new Error(`too many outputs ${rs.length}`);
   if (references.length > ReferencesCountLimit) throw new Error(`too many references ${references.length}`);
   const normalizedReferences = references.map(r => hashParam(r).toLowerCase());
   const amounts = rs.map(r => formatUnits(transactionUnits(r.amount), IntegerPrecision).toFixed());
@@ -299,6 +358,9 @@ export const buildSafeTransaction = (
       continue;
     }
     if (!r.mixAddress) throw new Error('missing address for recipient');
+    if (r.mixAddress.uuidMembers.length > 0 && r.mixAddress.xinMembers.length > 0) {
+      throw new Error('mix address cannot contain both uuidMembers and xinMembers');
+    }
     const memberCount = r.mixAddress.uuidMembers.length + r.mixAddress.xinMembers.length;
     const ghost = gs[i];
     if (!ghost || memberCount === 0 || !Array.isArray(ghost.keys) || ghost.keys.length !== memberCount) throw new Error('invalid ghost key for normal outputs');
@@ -332,21 +394,42 @@ export const buildSafeTransaction = (
   };
 };
 
-export const signSafeTransaction = (tx: SafeTransaction, views: string[], privateKey: string, index = 0) => {
-  const raw = encodeSafeTransaction(tx);
+export const signSafeTransaction = (tx: SafeTransaction, views: string[], privateKey: string, index = 0, isSum = false) => {
+  if (!Number.isInteger(index) || index < 0 || index > MaximumEncodingInt) {
+    throw new Error(`invalid signer index ${index}`);
+  }
+  if (views.length !== tx.inputs.length) {
+    throw new Error(`invalid views length: expected ${tx.inputs.length}, got ${views.length}`);
+  }
+  const existing = tx.signatureMap ?? [];
+  if (existing.length > 0 && existing.length !== tx.inputs.length) {
+    throw new Error(`invalid existing signatureMap length: expected ${tx.inputs.length}, got ${existing.length}`);
+  }
+
+  let y: bigint;
+  if (isSum) {
+    if (!isHash(privateKey)) throw new Error('invalid canonical spend private key');
+    y = ed.setCanonicalBytes(Buffer.from(privateKey, 'hex'));
+  } else {
+    if (typeof privateKey !== 'string' || (privateKey.length !== 64 && privateKey.length !== 128) || !/^[0-9a-fA-F]+$/.test(privateKey)) {
+      throw new Error('invalid spend private key');
+    }
+    const spenty = sha512Hash(Buffer.from(privateKey.slice(0, 64), 'hex'));
+    y = ed.setBytesWithClamping(spenty.subarray(0, 32));
+  }
+
+  const raw = encodeSafeTransaction(tx, []);
   const msg = blake3Hash(Buffer.from(raw, 'hex'));
 
-  const spenty = sha512Hash(Buffer.from(privateKey.slice(0, 64), 'hex'));
-  const y = ed.setBytesWithClamping(spenty.subarray(0, 32));
-
-  const signaturesMap = [];
+  const signaturesMap: Record<number, string>[] = [];
   for (let i = 0; i < tx.inputs.length; i++) {
+    if (!isHash(views[i])) throw new Error(`invalid view key at index ${i}`);
     const viewBuffer = Buffer.from(views[i], 'hex');
     const x = ed.setCanonicalBytes(viewBuffer);
     const t = ed.scalar.add(x, y);
     const key = Buffer.from(ed.scalar.toBytes(t));
     const sig = ed.sign(msg, key);
-    const sigs: Record<number, string> = {};
+    const sigs: Record<number, string> = { ...(existing[i] ?? {}) };
     sigs[index] = sig.toString('hex');
     signaturesMap.push(sigs);
   }

@@ -1,22 +1,28 @@
 import axios from 'axios';
 import type { AxiosInstance } from 'axios';
-import type { AttachmentResponse } from './types/attachment';
+import type { AttachmentResponse, AttachmentUploadData, AttachmentUploadOptions } from './types/attachment';
 import { buildClient } from './utils/client';
 import { uuidParam } from './utils/path';
+
+const DefaultAttachmentMaxBytes = 2147483648;
+const DefaultAttachmentUploadTimeout = 60000;
 
 export const AttachmentKeystoreClient = (axiosInstance: AxiosInstance) => {
   const createAttachment = (): Promise<AttachmentResponse> => axiosInstance.post<unknown, AttachmentResponse>(`/attachments`);
 
-  const uploadAttachmentTo = (uploadURL: string, file: File): Promise<any> =>
+  const uploadAttachmentTo = (uploadURL: string, file: AttachmentUploadData, options: AttachmentUploadOptions = {}): Promise<any> =>
     axios.create()({
       url: uploadURL,
       method: 'PUT',
       data: file,
       headers: {
         'x-amz-acl': 'public-read',
-        'Content-Type': 'application/octet-stream',
+        'Content-Type': options.contentType ?? 'application/octet-stream',
       },
-      maxContentLength: 2147483648,
+      timeout: options.timeout ?? DefaultAttachmentUploadTimeout,
+      signal: options.signal,
+      maxContentLength: DefaultAttachmentMaxBytes,
+      maxBodyLength: DefaultAttachmentMaxBytes,
     });
 
   return {
@@ -27,11 +33,11 @@ export const AttachmentKeystoreClient = (axiosInstance: AxiosInstance) => {
     create: createAttachment,
 
     /** Upload a attachment */
-    upload: async (file: File) => {
+    upload: async (file: AttachmentUploadData, options?: AttachmentUploadOptions) => {
       const { view_url, upload_url, attachment_id } = await createAttachment();
       if (!upload_url) throw new Error('No upload URL');
 
-      await uploadAttachmentTo(upload_url, file);
+      await uploadAttachmentTo(upload_url, file, options);
       return { view_url, attachment_id };
     },
   };

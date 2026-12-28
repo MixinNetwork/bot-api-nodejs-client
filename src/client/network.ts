@@ -1,5 +1,4 @@
 import type { AxiosInstance } from 'axios';
-import type { AssetResponse } from './types/asset';
 import type { NetworkSnapshotRequest, NetworkInfoResponse, NetworkChainResponse, NetworkAssetResponse, NetworkPriceResponse, NetworkSnapshotResponse } from './types/network';
 import { buildClient } from './utils/client';
 import { encodePathSegment, uuidOrHashParam, uuidParam } from './utils/path';
@@ -25,18 +24,18 @@ export const NetworkBaseClient = (axiosInstance: AxiosInstance) => ({
    * Get the list of the top 100 assets on the entire network
    * kind parameter is used to specify the top assets, for NORMAL value will not swap lp tokens
    */
-  topAssets: (kind = 'ALL'): Promise<AssetResponse[]> => {
+  topAssets: (kind = 'ALL'): Promise<NetworkAssetResponse[]> => {
     const params = { kind };
-    return axiosInstance.get<unknown, AssetResponse[]>('/network/assets/top', { params });
+    return axiosInstance.get<unknown, NetworkAssetResponse[]>('/network/assets/top', { params });
   },
 
   /**
    * Search for popular assets by symbol or name
    * This API only returns assets with icons or prices.
    */
-  searchAssets: async (keyword: string, kind = 'ALL'): Promise<AssetResponse[]> => {
+  searchAssets: async (keyword: string, kind = 'ALL'): Promise<NetworkAssetResponse[]> => {
     const params = { kind };
-    return axiosInstance.get<unknown, AssetResponse[]>(`/network/assets/search/${encodePathSegment(keyword)}`, { params });
+    return axiosInstance.get<unknown, NetworkAssetResponse[]>(`/network/assets/search/${encodePathSegment(keyword)}`, { params });
   },
 
   /**

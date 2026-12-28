@@ -64,11 +64,60 @@ describe('Mixin invoices', () => {
     expect(parsed.entries[1].hash_references).toEqual(['00'.repeat(32)]);
   });
 
-  it('rejects a semantically invalid reference while parsing', () => {
+  it('rejects a semantically invalid reference while encoding and parsing', () => {
     const invoice = newMixinInvoice(recipient) as MixinInvoice;
     invoice.entries.push(entry({ index_references: [0] }));
 
-    expect(parseMixinInvoice(getInvoiceString(invoice))).toBeUndefined();
+    expect(() => getInvoiceBuffer(invoice)).toThrow('invalid entry index reference');
+
+    const recipientBytes = getMixAddressBuffer(invoice.recipient);
+    const header = Buffer.alloc(3);
+    header.writeUInt8(MixinInvoiceVersion, 0);
+    header.writeUInt16BE(recipientBytes.length, 1);
+    const payload = Buffer.concat([
+      header,
+      recipientBytes,
+      Buffer.from([1]), // 1 entry
+      Buffer.alloc(16, 1), // trace_id
+      Buffer.alloc(16, 2), // asset_id
+      Buffer.from([1, 0x31]), // amount "1"
+      Buffer.from([0, 0]), // empty extra
+      Buffer.from([1, 1, 0]), // 1 reference: index reference to self (0)
+    ]);
+    expect(parseMixinInvoice(encodeRawInvoice(payload))).toBeUndefined();
+  });
+
+  it('validates invoice version, hash references, extra error messages, uppercase XIN storage asset, trailing bytes, and strict raw base64', () => {
+    const invoice = newMixinInvoice(recipient) as MixinInvoice;
+    expect(() => getInvoiceBuffer({ ...invoice, version: 1 })).toThrow('invalid invoice version');
+    expect(() => attachInvoiceEntry(invoice, entry({ hash_references: ['bad-hash'] }))).toThrow('invalid hash');
+
+    const withBadHash = newMixinInvoice(recipient) as MixinInvoice;
+    withBadHash.entries.push(entry({ hash_references: ['zz'.repeat(32)] }));
+    expect(() => getInvoiceBuffer(withBadHash)).toThrow('invalid hash');
+
+    const oversized = newMixinInvoice(recipient) as MixinInvoice;
+    oversized.entries.push(entry({ extra: Buffer.alloc(ExtraSizeStorageCapacity + 1, 0x41) }));
+    let oversizedErr = '';
+    try {
+      getInvoiceBuffer(oversized);
+    } catch (e) {
+      oversizedErr = (e as Error).message;
+    }
+    expect(oversizedErr).toBe(`invalid extra length of entry: ${ExtraSizeStorageCapacity + 1}`);
+
+    const storageInv = newMixinInvoice(recipient) as MixinInvoice;
+    attachStorageEntry(storageInv, traceID, Buffer.alloc(512));
+    expect(isStorageEntry({ ...storageInv.entries[0], asset_id: XINAssetID.toUpperCase() })).toBe(true);
+
+    // Trailing bytes inside payload must be rejected.
+    const valid = newMixinInvoice(recipient) as MixinInvoice;
+    attachInvoiceEntry(valid, entry());
+    const validPayload = getInvoiceBuffer(valid);
+    expect(parseMixinInvoice(encodeRawInvoice(Buffer.concat([validPayload, Buffer.from([0])])))).toBeUndefined();
+
+    // Non-raw-url base64 padding ('=') must be rejected.
+    expect(parseMixinInvoice(`${getInvoiceString(valid)}=`)).toBeUndefined();
   });
 
   it('enforces the regular-entry extra and reference limits', () => {

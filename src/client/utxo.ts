@@ -66,7 +66,14 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
    */
   ghostKey: async (recipients: SafeTransactionRecipient[], trace: string, spendPrivateKey: string): Promise<(GhostKey | undefined)[]> => {
     const traceHash = blake3Hash(Buffer.from(trace));
-    const privSpend = Buffer.from(spendPrivateKey, 'hex');
+    const hasXinRecipient = recipients.some(r => !('destination' in r) && r.mixAddress.xinMembers.length > 0);
+    let privSpend: Buffer | undefined;
+    if (hasXinRecipient || spendPrivateKey) {
+      if (typeof spendPrivateKey !== 'string' || (spendPrivateKey.length !== 64 && spendPrivateKey.length !== 128) || !/^[0-9a-fA-F]+$/.test(spendPrivateKey)) {
+        throw new Error('invalid spend private key');
+      }
+      privSpend = Buffer.from(spendPrivateKey.slice(0, 64), 'hex');
+    }
     const ghostKeys: (GhostKey | undefined)[] = new Array(recipients.length).fill(undefined);
     const uuidRequests: GhostKeyRequest[] = [];
 
@@ -76,13 +83,14 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
       const ma = r.mixAddress;
       const seedHash = blake3Hash(Buffer.concat([traceHash, Buffer.from(integerToBytes(i))]));
       if (ma.xinMembers.length) {
-        const privHash = blake3Hash(Buffer.concat([seedHash, privSpend]));
+        const privHash = blake3Hash(Buffer.concat([seedHash, privSpend!]));
         const key = newKeyFromSeed(Buffer.concat([traceHash, privHash]));
         const mask = ed.publicFromPrivate(key).toString('hex');
         const keys = ma.xinMembers.map(member => {
           const pub = getPublicFromMainnetAddress(member);
-          const spendKey = pub!.subarray(0, 32);
-          const viewKey = pub!.subarray(32, 64);
+          if (!pub) throw new Error(`invalid mainnet address: ${member}`);
+          const spendKey = pub.subarray(0, 32);
+          const viewKey = pub.subarray(32, 64);
           const k = deriveGhostPublicKey(key, viewKey, spendKey, i);
           return k.toString('hex');
         });
@@ -101,7 +109,13 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
     });
     if (uuidRequests.length) {
       const ghosts = await axiosInstance.post<unknown, GhostKey[]>('/safe/keys', uuidRequests);
+      if (!Array.isArray(ghosts) || ghosts.length !== uuidRequests.length) {
+        throw new Error(`received ${Array.isArray(ghosts) ? ghosts.length : 0} ghost key sets for ${uuidRequests.length} outputs`);
+      }
       ghosts.forEach((ghost, i) => {
+        if (!ghost) {
+          throw new Error(`missing ghost keys for output ${uuidRequests[i].index}`);
+        }
         const { index } = uuidRequests[i];
         ghostKeys[index] = ghost;
       });

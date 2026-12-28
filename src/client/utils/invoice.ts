@@ -6,6 +6,7 @@ import { newHash } from './uniq';
 import { base64RawURLDecode, base64RawURLEncode } from './base64';
 import { Decoder } from './decoder';
 import { formatUnits, IntegerPrecision, parseInteger } from './amount';
+import { hashParam } from './path';
 import { ExtraSizeGeneralLimit, ExtraSizeStorageCapacity, estimateStorageCost, ReferencesCountLimit } from './safe';
 import { XINAssetID } from '../../constant';
 
@@ -77,6 +78,7 @@ export const parseMixinInvoice = (s: string) => {
       mi.entries.push(entry);
     }
 
+    if (dec.buf.length !== 0) return undefined;
     return mi;
   } catch {
     return undefined;
@@ -105,6 +107,9 @@ export const attachInvoiceEntry = (invoice: MixinInvoice, entry: InvoiceEntry) =
       throw new Error(`invalid entry index reference: ${ref}`);
     }
   });
+  entry.hash_references.forEach(ref => {
+    hashParam(ref);
+  });
   invoice.entries.push(entry);
 };
 
@@ -122,7 +127,7 @@ export const attachStorageEntry = (invoice: MixinInvoice, trace_id: string, extr
 };
 
 export const isStorageEntry = (entry: InvoiceEntry) => {
-  if (entry.asset_id !== XINAssetID || entry.extra.byteLength <= ExtraSizeGeneralLimit || entry.extra.byteLength > ExtraSizeStorageCapacity) return false;
+  if (entry.asset_id.toLowerCase() !== XINAssetID || entry.extra.byteLength <= ExtraSizeGeneralLimit || entry.extra.byteLength > ExtraSizeStorageCapacity) return false;
   const expected = parseInteger(estimateStorageCost(entry.extra));
   try {
     return expected.eq(parseInteger(entry.amount));
@@ -132,6 +137,9 @@ export const isStorageEntry = (entry: InvoiceEntry) => {
 };
 
 export const getInvoiceBuffer = (invoice: MixinInvoice) => {
+  if (invoice.version !== MixinInvoiceVersion) {
+    throw new Error(`invalid invoice version: ${invoice.version}`);
+  }
   const enc = new Encoder(Buffer.from([invoice.version]));
 
   const r = getMixAddressBuffer(invoice.recipient);
@@ -146,7 +154,7 @@ export const getInvoiceBuffer = (invoice: MixinInvoice) => {
   }
   enc.write(Buffer.from([invoice.entries.length]));
 
-  invoice.entries.forEach(entry => {
+  invoice.entries.forEach((entry, entryIndex) => {
     enc.writeUUID(entry.trace_id);
     enc.writeUUID(entry.asset_id);
     let parsedAmount: BigNumber;
@@ -165,7 +173,7 @@ export const getInvoiceBuffer = (invoice: MixinInvoice) => {
     enc.write(Buffer.from([amount.length]));
     enc.write(Buffer.from(amount));
     if (entry.extra.length > ExtraSizeStorageCapacity) {
-      throw new Error(`invalid extra of entry: ${entry.extra}`);
+      throw new Error(`invalid extra length of entry: ${entry.extra.length}`);
     }
     enc.writeUint16(entry.extra.length);
     enc.write(entry.extra);
@@ -176,10 +184,13 @@ export const getInvoiceBuffer = (invoice: MixinInvoice) => {
     }
     enc.write(Buffer.from([rl]));
     entry.index_references.forEach(ref => {
+      if (!Number.isInteger(ref) || ref < 0 || ref >= entryIndex || ref > 255) {
+        throw new Error(`invalid entry index reference: ${ref}`);
+      }
       enc.write(Buffer.from([1, ref]));
     });
     entry.hash_references.forEach(ref => {
-      enc.write(Buffer.concat([Buffer.from([0]), Buffer.from(ref, 'hex')]));
+      enc.write(Buffer.concat([Buffer.from([0]), Buffer.from(hashParam(ref), 'hex')]));
     });
   });
   return enc.buffer();

@@ -2,7 +2,7 @@ import { v4 as uuid } from 'uuid';
 import type { MixinInvoice } from '../../src/client/types/invoice';
 import { signAccessToken } from '../../src/client/utils/auth';
 import { base64RawURLEncode, base64RawURLDecode } from '../../src/client/utils/base64';
-import { hashMembers, newHash, uniqueConversationID, uniqueObjectID } from '../../src/client/utils/uniq';
+import { groupConversationID, hashMembers, newHash, uniqueConversationID, uniqueObjectID } from '../../src/client/utils/uniq';
 import {
   buildMixAddress,
   getMainnetAddressFromPublic,
@@ -45,6 +45,11 @@ describe('Tests for utils', () => {
     // base64 buffer to string
     buf = base64RawURLDecode(Buffer.from('YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo'));
     expect(buf.toString()).toMatch('abcdefghijklmnopqrstuvwxyz');
+
+    // strict raw url base64 rejection
+    for (const invalid of ['YQ==', 'ab+c', 'ab/c', 'abc!', 'a']) {
+      expect(() => base64RawURLDecode(invalid)).toThrow('invalid raw url base64');
+    }
   });
 
   test('tests for hashMembers', () => {
@@ -341,7 +346,37 @@ describe('Tests for utils', () => {
     expect(parseMixAddressBuffer(Buffer.from([MixAddressVersion, 1, 0]))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 1, 65]), Buffer.alloc(65 * 16)]))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 1, 2]), Buffer.alloc(16)]))).toBeUndefined();
+    // Matches Go SDK NewMixAddressFromBytesUnchecked: decoding allows threshold > total while UUID construction rejects it.
+    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 2, 1]), Buffer.alloc(16)]))).toMatchObject({
+      version: MixAddressVersion,
+      threshold: 2,
+      uuidMembers: ['00000000-0000-0000-0000-000000000000'],
+      xinMembers: [],
+    });
     expect(parseMixAddress('invalid')).toBeUndefined();
+    expect(() =>
+      buildMixAddress({
+        version: 2,
+        uuidMembers: ['67a87828-18f5-46a1-b6cc-c72a97a77c43'],
+        xinMembers: [getMainnetAddressFromSeed(Buffer.alloc(64, 1))],
+        threshold: 1,
+      }),
+    ).toThrow('cannot contain both uuidMembers and xinMembers');
+  });
+
+  // Ported from bot-api-go-client/utils_test.go (TestGroupConversationId)
+  test('matches Go SDK GroupConversationId vector', () => {
+    const ownerID = 'c8cb0ac7-d456-4341-be66-0b143aa09922';
+    const participants = [
+      'f937ca18-d1ff-46f5-99e8-e23fbd6fd5f2',
+      '0e0a20c8-31b8-4093-81b8-9cebd9bc8afc',
+      '8391e472-cdbe-4704-be1f-7d184635b885',
+      '831fdb67-13ed-4dc5-ac64-dda89aeda2bb',
+      'f7ff9dde-18c2-4375-8097-b364068b120e',
+      '088c1e3e-1f07-4065-85b5-6b49b4370d32',
+    ];
+    const randomID = '01d21e2c-76f5-4940-8ea0-9b7f21728674';
+    expect(groupConversationID(ownerID, 'Mixin Rocks', participants, randomID)).toBe('5dac944e-2037-31b4-bbd9-e5fd3ffe571e');
   });
 
   test('accepts max-size 64-member mainnet MIX address and rejects oversized addresses before base58 decode', () => {

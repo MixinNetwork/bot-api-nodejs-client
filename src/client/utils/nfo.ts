@@ -33,11 +33,19 @@ export function buildTokenId(collection_id: string, token: string | number | big
   return stringify(bytes);
 }
 
+const parseEvenHex = (value: string, label: string): Buffer => {
+  if (typeof value !== 'string' || value.length % 2 !== 0 || (value.length > 0 && !/^[0-9a-fA-F]+$/.test(value))) {
+    throw new Error(`Invalid ${label}`);
+  }
+  return value.length === 0 ? Buffer.alloc(0) : Buffer.from(value, 'hex');
+};
+
 /**
  * Content must be hex string without '0x'.
  * Use a decimal string or bigint for token IDs above Number.MAX_SAFE_INTEGER.
  * */
 export function buildCollectibleMemo(content: string, collection_id?: string, token_id?: string | number | bigint): string {
+  const contentBuf = parseEvenHex(content, 'NFO content hex');
   const encoder = new Encoder(Buffer.from(Prefix, 'utf8'));
   encoder.write(Buffer.from([Version]));
 
@@ -53,12 +61,12 @@ export function buildCollectibleMemo(content: string, collection_id?: string, to
     encoder.write(Buffer.from([0]));
   }
 
-  encoder.writeSlice(Buffer.from(content, 'hex'));
+  encoder.writeSlice(contentBuf);
   return encoder.buf.toString('hex');
 }
 
 export const decodeNfoMemo = (hexMemo: string) => {
-  const memo = Buffer.from(hexMemo, 'hex');
+  const memo = parseEvenHex(hexMemo, 'NFO memo hex');
   if (memo.byteLength < 4) throw Error(`Invalid NFO memo length: ${memo.byteLength}`);
   const prefix = memo.subarray(0, 3).toString();
   if (prefix !== Prefix) throw Error(`Invalid NFO memo prefix: ${prefix}`);
@@ -72,6 +80,7 @@ export const decodeNfoMemo = (hexMemo: string) => {
   };
   const decoder = new Decoder(memo.subarray(4));
   const hint = decoder.readByte();
+  if (hint !== 0 && hint !== 1) throw Error(`Invalid NFO memo hint: ${hint}`);
 
   if (hint === 1) {
     nm.mask = Number(decoder.readUInt64());
@@ -81,15 +90,17 @@ export const decodeNfoMemo = (hexMemo: string) => {
     if (nm.chain !== DefaultChain) throw Error(`Invalid NFO memo chain: ${nm.chain}`);
 
     nm.class = decoder.readBytes();
-    if (nm.class !== DefaultClass) throw Error(`Invalid NFO memo chain: ${nm.class}`);
+    if (nm.class !== DefaultClass) throw Error(`Invalid NFO memo class: ${nm.class}`);
 
-    const collection = Buffer.from(decoder.readBytes(), 'hex');
+    const collection = decoder.readBytesBuffer();
+    if (collection.byteLength !== 16) throw Error(`Invalid NFO memo collection length: ${collection.byteLength}`);
     nm.collection = stringify(collection);
 
     const token = decoder.readBytes();
     nm.token = token ? BigInt(`0x${token}`).toString() : '0';
   }
 
-  nm.extra = Buffer.from(decoder.readBytes(), 'hex').toString();
+  nm.extra = decoder.readBytes();
+  if (decoder.buf.length !== 0) throw Error(`Invalid NFO memo trailing bytes: ${decoder.buf.length}`);
   return nm;
 };

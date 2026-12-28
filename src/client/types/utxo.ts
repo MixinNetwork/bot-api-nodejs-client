@@ -1,3 +1,5 @@
+import type { SafeMultisigsReceiver } from './multisig';
+
 export type UtxoState = 'unspent' | 'signed' | 'spent';
 
 export interface UtxoOutput {
@@ -100,7 +102,7 @@ export interface SequencerTransactionRequest {
   snapshot_id: string;
   snapshot_hash: string;
   snapshot_at: string;
-  receivers: string[];
+  receivers: SafeMultisigsReceiver[];
   senders: string[];
   senders_hash: string;
   senders_threshold: number;

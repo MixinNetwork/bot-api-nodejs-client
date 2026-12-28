@@ -16,7 +16,7 @@ export const CircleKeystoreClient = (axiosInstance: AxiosInstance) => ({
   fetchList: (): Promise<CircleResponse[]> => axiosInstance.get<unknown, CircleResponse[]>('/circles'),
 
   /** Get all the conversations in a circle of a user */
-  conversations: async (circleID: string, params: CircleRequest): Promise<CircleConversationResponse[]> =>
+  conversations: async (circleID: string, params?: CircleRequest): Promise<CircleConversationResponse[]> =>
     axiosInstance.get<unknown, CircleConversationResponse[]>(`/circles/${uuidParam(circleID, 'circle')}/conversations`, { params }),
 
   /** Create a circle */
@@ -28,21 +28,27 @@ export const CircleKeystoreClient = (axiosInstance: AxiosInstance) => ({
   /** Delete a circle */
   delete: async (circleID: string): Promise<any> => axiosInstance.post<unknown, any>(`/circles/${uuidParam(circleID, 'circle')}/delete`),
 
-  /** Add the user to  a circle */
-  addUser: async (userID: string, circleID: string): Promise<CircleResponse[]> =>
-    axiosInstance.post<unknown, CircleResponse[]>(`/users/${uuidParam(userID, 'user')}/circles`, { circle_id: circleID, action: 'ADD' }),
+  /** Add the user to a circle */
+  addUser: async (userID: string, circleID: string): Promise<CircleConversationResponse[]> =>
+    axiosInstance.post<unknown, CircleConversationResponse[]>(`/users/${uuidParam(userID, 'user')}/circles`, { circle_id: uuidParam(circleID, 'circle'), action: 'ADD' }),
 
   /** Remove the user from a circle */
-  removeUser: async (userID: string, circleID: string): Promise<CircleResponse[]> =>
-    axiosInstance.post<unknown, CircleResponse[]>(`/users/${uuidParam(userID, 'user')}/circles`, { circle_id: circleID, action: 'REMOVE' }),
+  removeUser: async (userID: string, circleID: string): Promise<CircleConversationResponse[]> =>
+    axiosInstance.post<unknown, CircleConversationResponse[]>(`/users/${uuidParam(userID, 'user')}/circles`, { circle_id: uuidParam(circleID, 'circle'), action: 'REMOVE' }),
 
-  /** Add the group from a certain circle */
-  addConversation: async (conversationID: string, circleID: string): Promise<CircleResponse[]> =>
-    axiosInstance.post<unknown, CircleResponse[]>(`/conversations/${uuidParam(conversationID, 'conversation')}/circles`, { circle_id: circleID, action: 'ADD' }),
+  /** Add the group to a certain circle */
+  addConversation: async (conversationID: string, circleID: string): Promise<CircleConversationResponse[]> =>
+    axiosInstance.post<unknown, CircleConversationResponse[]>(`/conversations/${uuidParam(conversationID, 'conversation')}/circles`, {
+      circle_id: uuidParam(circleID, 'circle'),
+      action: 'ADD',
+    }),
 
   /** Remove the group from a certain circle */
-  removeConversation: async (conversation_id: string, circleID: string): Promise<CircleResponse[]> =>
-    axiosInstance.post<unknown, CircleResponse[]>(`/conversations/${uuidParam(conversation_id, 'conversation')}/circles`, { circle_id: circleID, action: 'REMOVE' }),
+  removeConversation: async (conversation_id: string, circleID: string): Promise<CircleConversationResponse[]> =>
+    axiosInstance.post<unknown, CircleConversationResponse[]>(`/conversations/${uuidParam(conversation_id, 'conversation')}/circles`, {
+      circle_id: uuidParam(circleID, 'circle'),
+      action: 'REMOVE',
+    }),
 });
 
 export const CircleClient = buildClient(CircleKeystoreClient);

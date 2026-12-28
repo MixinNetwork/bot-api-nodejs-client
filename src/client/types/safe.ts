@@ -46,7 +46,7 @@ export interface SafeDepositEntryResponse {
 }
 
 export interface SafePendingDepositRequest {
-  asset: string;
+  asset?: string;
   destination?: string;
   tag?: string;
   offset?: string;
@@ -55,23 +55,39 @@ export interface SafePendingDepositRequest {
 
 export interface SafePendingDepositResponse {
   deposit_id: string;
-  transaction_hash: string;
+  asset_id: string;
+  asset_key: string;
+  chain_id: string;
+  kernel_asset_id: string;
+  destination: string;
+  tag: string;
+  sender: string;
   amount: string;
+  transaction_hash: string;
+  output_index: number;
+  block_hash: string;
+  block_number: number;
   confirmations: number;
   threshold: number;
+  state: string;
+  extra: string;
   created_at: string;
+  updated_at: string;
 }
 
 export interface SafeSnapshot {
   snapshot_id: string;
   type: string;
   asset_id: string;
+  kernel_asset_id: string;
   amount: string;
   user_id: string;
   opponent_id: string;
   memo: string;
+  request_id: string;
   transaction_hash: string;
   created_at: string;
+  level: number;
   trace_id: string | null;
   confirmations: number | null;
   opening_balance: string | null;
@@ -83,6 +99,10 @@ export interface SafeSnapshot {
 
 export interface SafeDeposit {
   deposit_hash: string;
+  deposit_index: number;
+  sender: string;
+  destination: string;
+  tag: string;
 }
 
 export interface SafeWithdrawal {
