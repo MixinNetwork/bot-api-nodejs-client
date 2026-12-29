@@ -27,6 +27,8 @@ export const ExtraStoragePriceStep = '0.0001';
 const XINAssetHash = newHash(Buffer.from(XINAssetID)).toString('hex');
 const XINAssetCapacity = '750000';
 const StorageThreshold = 64;
+// The kernel limits the full wire transaction, including signatures, independently of extra capacity.
+const TransactionMaximumSize = 4 * 1024 * 1024;
 
 export const TxVersionHashSignature = 0x05;
 export const OutputTypeScript = 0x00;
@@ -175,6 +177,10 @@ export const buildSafeTransactionRecipient = (members: string[], threshold: numb
   };
 };
 
+const checkTransactionSize = (bytes: number) => {
+  if (bytes > TransactionMaximumSize) throw new Error(`transaction too large: ${bytes} bytes, maximum ${TransactionMaximumSize}`);
+};
+
 /** An explicit empty signature list requests the unsigned payload, like Go's PayloadMarshal. */
 export const encodeSafeTransaction = (tx: SafeTransaction, sigs?: Record<number, string>[]) => {
   if (tx.version !== TxVersionHashSignature) throw new Error(`invalid version ${tx.version}`);
@@ -222,13 +228,17 @@ export const encodeSafeTransaction = (tx: SafeTransaction, sigs?: Record<number,
     });
   }
 
-  return enc.buf.toString('hex');
+  const encoded = enc.buf;
+  checkTransactionSize(encoded.byteLength);
+  return encoded.toString('hex');
 };
 
 export const decodeSafeTransaction = (raw: string): SafeTransaction => {
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(raw)) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length % 2 !== 0) {
     throw new Error('invalid raw transaction hex');
   }
+  checkTransactionSize(raw.length / 2);
+  if (!/^[0-9a-fA-F]+$/.test(raw)) throw new Error('invalid raw transaction hex');
   const rawBuf = Buffer.from(raw, 'hex');
   const dec = new Decoder(rawBuf);
 

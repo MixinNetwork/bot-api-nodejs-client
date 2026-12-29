@@ -225,6 +225,25 @@ describe('safe transaction utilities', () => {
     expect(encodeSafeTransaction(decoded, decoded.signatureMap)).toBe(raw);
   });
 
+  it('limits the entire encoded transaction to 4 MiB including signatures', () => {
+    const limit = 4 * 1024 * 1024;
+    const storage = getRecipientForStorage(Buffer.alloc(limit));
+    const input = { ...output('unspent', storage.amount, 1), kernel_asset_id: xinAsset };
+    const tx = buildSafeTransaction([input], [storage], [validGhost], Buffer.alloc(0));
+    const signatures = [{ 0: '11'.repeat(64) }];
+    const overhead = encodeSafeTransaction(tx, signatures).length / 2;
+    const atLimit = { ...tx, extra: Buffer.alloc(limit - overhead) };
+    const raw = encodeSafeTransaction(atLimit, signatures);
+
+    expect(raw.length / 2).toBe(limit);
+    expect(decodeSafeTransaction(raw).signatureMap).toEqual(signatures);
+    expect(() => decodeSafeTransaction(`${raw}00`)).toThrow('transaction too large');
+
+    const overLimit = { ...tx, extra: Buffer.alloc(limit - overhead + 1) };
+    expect(encodeSafeTransaction(overLimit, []).length / 2).toBeLessThan(limit);
+    expect(() => encodeSafeTransaction(overLimit, signatures)).toThrow('transaction too large');
+  });
+
   // Go TestBuildRawTransactionExtraLimit with input hash 00…01, index 1, trace "trace" and spend key 01 × 32.
   it.each([
     {
