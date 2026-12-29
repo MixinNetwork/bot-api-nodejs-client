@@ -2,14 +2,15 @@ import { validate, v4 } from 'uuid';
 import BigNumber from 'bignumber.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { XINAssetID } from '../../constant';
-import type { Aggregated, Input, Output, GhostKey, PaymentParams, SafeTransaction, SafeTransactionRecipient, SafeUtxoOutput, MixAddress } from '../types';
+import type { Aggregated, Input, Output, GhostKey, PaymentParams, SafeMixinRecipient, SafeTransaction, SafeTransactionRecipient, SafeUtxoOutput, MixAddress } from '../types';
 import { AggregatedSignaturePrefix, Encoder, magic } from './encoder';
 import { Decoder } from './decoder';
 import { formatUnits, IntegerPrecision, MaximumEncodingInt, parseInteger } from './amount';
 import { base64RawURLEncode } from './base64';
 import { TIPBodyForSequencerRegister } from './tip';
-import { getPublicFromMainnetAddress, buildMixAddress, parseMixAddress, getMainnetAddressFromSeed, MainAddressPrefix } from './address';
-import { encodeScript, MaxMembers, MaxThreshold } from './multisigs';
+import { getPublicFromMainnetAddress, buildMixAddress, parseMixAddress, MainAddressPrefix } from './address';
+import { encodeScript, MaxMembers } from './multisigs';
+import { isStorageRecipient, isValidRecipientThreshold, StorageAddress, StorageThreshold, validateRecipientDestinations } from './recipient';
 import { hashParam, isHash } from './path';
 import { signTipBody } from './pin';
 import { blake3Hash, newHash, sha512Hash } from './uniq';
@@ -26,7 +27,8 @@ export const ExtraStoragePriceStep = '0.0001';
 // The kernel's crypto.Sha256Hash uses SHA3-256 for asset IDs.
 const XINAssetHash = newHash(Buffer.from(XINAssetID)).toString('hex');
 const XINAssetCapacity = '750000';
-const StorageThreshold = 64;
+// The kernel limits the full wire transaction, including signatures, independently of extra capacity.
+const TransactionMaximumSize = 4 * 1024 * 1024;
 
 export const TxVersionHashSignature = 0x05;
 export const OutputTypeScript = 0x00;
@@ -42,25 +44,33 @@ export const OutputTypeWithdrawalSubmit = 0xa1;
  */
 export const buildMixinOneSafePaymentUri = (params: PaymentParams) => {
   let address = '';
+  let recipient: MixAddress | undefined;
   if (params.uuid && validate(params.uuid)) {
     address = params.uuid;
   } else if (params.mainnetAddress && getPublicFromMainnetAddress(params.mainnetAddress)) {
     address = params.mainnetAddress;
-  } else if (params.mixAddress && parseMixAddress(params.mixAddress)) {
-    address = params.mixAddress;
-  } else if (params.xinMembers?.length || params.uuidMembers?.length) {
+  } else if (params.mixAddress) {
+    recipient = parseMixAddress(params.mixAddress);
+    if (recipient) address = params.mixAddress;
+  }
+  if (!address && (params.xinMembers?.length || params.uuidMembers?.length)) {
     if (params.xinMembers?.length && params.uuidMembers?.length) {
       throw new Error('cannot specify both xinMembers and uuidMembers');
     }
     if (params.threshold === undefined) {
       throw new Error('invalid threshold: undefined');
     }
-    address = buildMixAddress({
+    recipient = {
       version: 2,
       xinMembers: params.xinMembers ?? [],
       uuidMembers: params.uuidMembers ?? [],
       threshold: params.threshold,
-    });
+    };
+    address = buildMixAddress(recipient);
+  }
+  if (recipient && isStorageRecipient(recipient)) {
+    const asset = params.asset?.toLowerCase();
+    if ((asset !== XINAssetID && asset !== XINAssetHash) || params.inscription || params.inscriptionCollection) throw new Error('storage requires XIN');
   }
   if (!address) throw new Error('fail to get payment destination address');
 
@@ -117,6 +127,7 @@ const transactionUnits = (amount: string) => {
 
 export const getUnspentOutputsForRecipients = (outputs: SafeUtxoOutput[], rs: SafeTransactionRecipient[], options: { includeInscriptions?: boolean } = {}) => {
   if (rs.length === 0) throw new Error('empty recipients');
+  validateRecipientDestinations(rs);
   // The kernel encodes each amount separately, so truncate each one before summing.
   const totalOutput = rs.reduce((prev, cur) => prev.plus(transactionUnits(cur.amount)), BigNumber('0'));
 
@@ -150,10 +161,9 @@ export const getUnspentOutputsForRecipients = (outputs: SafeUtxoOutput[], rs: Sa
   throw new Error('insufficient total input outputs');
 };
 
-export const buildSafeTransactionRecipient = (members: string[], threshold: number, amount: string): SafeTransactionRecipient => {
+export const buildSafeTransactionRecipient = (members: string[], threshold: number, amount: string): SafeMixinRecipient => {
   if (members.length === 0) throw new Error('empty members to build safe transaction recipient');
   if (members.length > MaxMembers) throw new Error(`too many members: ${members.length}`);
-  if (!Number.isInteger(threshold) || threshold < 1 || threshold > MaxThreshold) throw new Error(`invalid threshold: ${threshold}`);
 
   const mixAddress = {
     version: 2,
@@ -162,19 +172,22 @@ export const buildSafeTransactionRecipient = (members: string[], threshold: numb
     uuidMembers: [],
   } as MixAddress;
 
-  if (members.every(m => m.startsWith(MainAddressPrefix) && getPublicFromMainnetAddress(m))) mixAddress.xinMembers = members;
-  if (members.every(m => validate(m))) {
-    if (threshold > members.length) throw new Error(`invalid threshold: ${threshold}`);
-    mixAddress.uuidMembers = members;
-  }
+  if (members.every(m => m.startsWith(MainAddressPrefix) && getPublicFromMainnetAddress(m))) mixAddress.xinMembers = [...members];
+  if (members.every(m => validate(m))) mixAddress.uuidMembers = [...members];
   if (mixAddress.uuidMembers.length === 0 && mixAddress.xinMembers.length === 0) throw new Error('empty members to build safe transaction recipient');
 
+  if (!isValidRecipientThreshold(mixAddress)) throw new Error(`invalid threshold: ${threshold}`);
   return {
     mixAddress,
     amount,
   };
 };
 
+const checkTransactionSize = (bytes: number) => {
+  if (bytes > TransactionMaximumSize) throw new Error(`transaction too large: ${bytes} bytes, maximum ${TransactionMaximumSize}`);
+};
+
+/** An explicit empty signature list requests the unsigned payload, like Go's PayloadMarshal. */
 export const encodeSafeTransaction = (tx: SafeTransaction, sigs?: Record<number, string>[]) => {
   if (tx.version !== TxVersionHashSignature) throw new Error(`invalid version ${tx.version}`);
   if (tx.inputs.length > SliceCountLimit) throw new Error(`too many transaction inputs ${tx.inputs.length}`);
@@ -207,7 +220,8 @@ export const encodeSafeTransaction = (tx: SafeTransaction, sigs?: Record<number,
   enc.writeUint32(extra.byteLength);
   enc.write(extra);
 
-  if (sigs === undefined && tx.aggregatedSignature) {
+  // Go's EncodeTransaction prioritizes an aggregate over ordinary signatures.
+  if (tx.aggregatedSignature && sigs?.length !== 0) {
     enc.encodeAggregatedSignature(tx.aggregatedSignature);
   } else {
     const signatureMap = sigs ?? tx.signatureMap ?? [];
@@ -220,13 +234,17 @@ export const encodeSafeTransaction = (tx: SafeTransaction, sigs?: Record<number,
     });
   }
 
-  return enc.buf.toString('hex');
+  const encoded = enc.buf;
+  checkTransactionSize(encoded.byteLength);
+  return encoded.toString('hex');
 };
 
 export const decodeSafeTransaction = (raw: string): SafeTransaction => {
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(raw)) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length % 2 !== 0) {
     throw new Error('invalid raw transaction hex');
   }
+  checkTransactionSize(raw.length / 2);
+  if (!/^[0-9a-fA-F]+$/.test(raw)) throw new Error('invalid raw transaction hex');
   const rawBuf = Buffer.from(raw, 'hex');
   const dec = new Decoder(rawBuf);
 
@@ -327,10 +345,16 @@ export const buildSafeTransaction = (
   if (rs.length > SliceCountLimit) throw new Error(`too many outputs ${rs.length}`);
   if (references.length > ReferencesCountLimit) throw new Error(`too many references ${references.length}`);
   const normalizedReferences = references.map(r => hashParam(r).toLowerCase());
-  const amounts = rs.map(r => formatUnits(transactionUnits(r.amount), IntegerPrecision).toFixed());
+  validateRecipientDestinations(rs);
+  // Ghost keys are tied to output indices, so a misplaced withdrawal cannot be reordered.
+  if (rs.some((r, i) => i > 0 && r.destination !== undefined)) throw new Error('only the first output can be a withdrawal');
+  const outputUnits = rs.map(r => transactionUnits(r.amount));
+  const totalOutput = outputUnits.reduce((sum, units) => sum.plus(units), BigNumber(0));
   checkStorageCapacity(extra);
 
   let asset = '';
+  let totalInput = BigNumber(0);
+  const seenInputs = new Set<string>();
   const inputs: Input[] = [];
   utxos.forEach(o => {
     if (!o.kernel_asset_id) throw new Error('missing kernel_asset_id in output');
@@ -339,17 +363,24 @@ export const buildSafeTransaction = (
     asset = inputAsset;
     const hash = hashParam(o.transaction_hash).toLowerCase();
     if (!Number.isInteger(o.output_index) || o.output_index < 0 || o.output_index > InputIndexLimit) throw new Error(`invalid input index ${o.output_index}`);
+    const outpoint = `${hash}:${o.output_index}`;
+    if (seenInputs.has(outpoint)) throw new Error(`duplicate input ${outpoint}`);
+    seenInputs.add(outpoint);
+    totalInput = totalInput.plus(transactionUnits(o.amount));
     inputs.push({ hash, index: o.output_index });
   });
+  if (!totalInput.eq(totalOutput)) throw new Error('transaction input and output amounts do not match');
 
+  const seenKeys = new Set<string>();
   const outputs: Output[] = [];
   for (let i = 0; i < rs.length; i++) {
     const r = rs[i];
-    if ('destination' in r) {
+    const amount = formatUnits(outputUnits[i], IntegerPrecision).toFixed();
+    if (r.destination !== undefined) {
       if (!r.destination) throw new Error('invalid withdrawal destination');
       outputs.push({
         type: OutputTypeWithdrawalSubmit,
-        amount: amounts[i],
+        amount,
         withdrawal: {
           address: r.destination,
           tag: r.tag ?? '',
@@ -367,25 +398,23 @@ export const buildSafeTransaction = (
       throw new Error(`too many members: ${memberCount}`);
     }
     const { threshold } = r.mixAddress;
-    if (!Number.isInteger(threshold) || threshold < 1 || threshold > MaxThreshold) {
-      throw new Error(`invalid threshold: ${threshold}`);
-    }
-    if (r.mixAddress.uuidMembers.length > 0 && threshold > r.mixAddress.uuidMembers.length) {
-      throw new Error(`invalid threshold: ${threshold}`);
-    }
+    if (!isValidRecipientThreshold(r.mixAddress)) throw new Error(`invalid threshold: ${threshold}`);
+    if (isStorageRecipient(r.mixAddress) && asset !== XINAssetHash) throw new Error('storage requires XIN');
     const ghost = gs[i];
     if (!ghost || memberCount === 0 || !Array.isArray(ghost.keys) || ghost.keys.length !== memberCount) throw new Error('invalid ghost key for normal outputs');
     const mask = hashParam(ghost.mask).toLowerCase();
     if (!ed.checkPublicKey(Buffer.from(mask, 'hex'))) throw new Error('invalid ghost mask');
     const keys = ghost.keys.map((k, j) => {
       const key = hashParam(k).toLowerCase();
+      if (seenKeys.has(key)) throw new Error(`duplicate ghost key at output ${i}, index ${j}`);
       if (!ed.checkPublicKey(Buffer.from(key, 'hex'))) throw new Error(`invalid ghost key at index ${j}`);
+      seenKeys.add(key);
       return key;
     });
 
     outputs.push({
       type: OutputTypeScript,
-      amount: amounts[i],
+      amount,
       keys,
       mask,
       script: encodeScript(r.mixAddress.threshold),
@@ -397,7 +426,7 @@ export const buildSafeTransaction = (
   return {
     version: TxVersionHashSignature,
     asset,
-    extra,
+    extra: Buffer.from(extra),
     inputs,
     outputs,
     references: normalizedReferences,
@@ -405,6 +434,10 @@ export const buildSafeTransaction = (
   };
 };
 
+/**
+ * Rebuilds ordinary signatures for this signer only. The default index is 0 for Go-compatible 1/1 transactions.
+ * An existing aggregate is preserved because ordinary signing cannot extend it.
+ */
 export const signSafeTransaction = (tx: SafeTransaction, views: string[], privateKey: string, index = 0, isSum = false) => {
   if (!Number.isInteger(index) || index < 0 || index > MaximumEncodingInt) {
     throw new Error(`invalid signer index ${index}`);
@@ -412,9 +445,8 @@ export const signSafeTransaction = (tx: SafeTransaction, views: string[], privat
   if (views.length !== tx.inputs.length) {
     throw new Error(`invalid views length: expected ${tx.inputs.length}, got ${views.length}`);
   }
-  const existing = tx.signatureMap ?? [];
-  if (existing.length > 0 && existing.length !== tx.inputs.length) {
-    throw new Error(`invalid existing signatureMap length: expected ${tx.inputs.length}, got ${existing.length}`);
+  if (tx.aggregatedSignature && tx.signatureMap?.length) {
+    throw new Error(`invalid signatures map ${tx.signatureMap.length} with aggregated signature`);
   }
 
   let y: bigint;
@@ -440,12 +472,10 @@ export const signSafeTransaction = (tx: SafeTransaction, views: string[], privat
     const t = ed.scalar.add(x, y);
     const key = Buffer.from(ed.scalar.toBytes(t));
     const sig = ed.sign(msg, key);
-    const sigs: Record<number, string> = { ...(existing[i] ?? {}) };
-    sigs[index] = sig.toString('hex');
-    signaturesMap.push(sigs);
+    signaturesMap.push({ [index]: sig.toString('hex') });
   }
 
-  return encodeSafeTransaction(tx, signaturesMap);
+  return encodeSafeTransaction({ ...tx, signatureMap: signaturesMap });
 };
 
 export const estimateStorageCost = (extra: Buffer) => {
@@ -457,15 +487,5 @@ export const estimateStorageCost = (extra: Buffer) => {
 
 export const getRecipientForStorage = (extra: Buffer) => {
   const amount = estimateStorageCost(extra).toString();
-  const addr = getMainnetAddressFromSeed(Buffer.alloc(64).fill(1));
-  const mixAddress = {
-    version: 2,
-    xinMembers: [addr],
-    uuidMembers: [],
-    threshold: StorageThreshold,
-  } as MixAddress;
-  return {
-    amount,
-    mixAddress,
-  } as SafeTransactionRecipient;
+  return buildSafeTransactionRecipient([StorageAddress], StorageThreshold, amount);
 };

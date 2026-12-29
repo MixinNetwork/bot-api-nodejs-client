@@ -47,7 +47,7 @@ export const parseUnits = (amount: BigNumber.Value, unit: number) => {
 export const parseInteger = (x: BigNumber.Value): BigNumber => {
   if (typeof x === 'string') {
     validateDecimalString(x);
-  } else if (typeof x !== 'number' && !BigNumber.isBigNumber(x)) {
+  } else if (typeof x !== 'number' && typeof x !== 'bigint' && !BigNumber.isBigNumber(x)) {
     throw new Error(`invalid integer ${x}`);
   }
 

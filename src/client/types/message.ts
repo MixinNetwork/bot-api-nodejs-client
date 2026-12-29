@@ -82,12 +82,10 @@ export interface ContactMessageRequest {
 
 export interface AppCardMessageRequest {
   app_id: string;
-  icon_url: string;
+  cover_url: string;
   title: string;
   description: string;
-  action: string;
-  cover_url?: string;
-  actions?: AppButtonView[];
+  actions: AppButtonView[];
   shareable?: boolean;
 }
 

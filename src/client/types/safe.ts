@@ -4,9 +4,9 @@ import type { InscriptionTreasury } from './inscription';
 // field for:
 // GET safe/assets
 // GET safe/assets/:id
-// GET safe/assets/fetch
+// POST safe/assets/fetch
 export interface SafeAsset {
-  type: 'safe_asset';
+  type: string;
   asset_id: string;
   chain_id: string;
   symbol: string;
@@ -23,7 +23,13 @@ export interface SafeAsset {
   dust: string;
   confirmations: number;
   kernel_asset_id: string;
-  price_updated_at: string;
+  amount: string;
+  fee: string;
+  reserve: string;
+  snapshots_count: number;
+  capitalization: number;
+  liquidity: string;
+  level: number;
   collection_hash?: string;
 }
 
@@ -113,21 +119,22 @@ export interface SafeWithdrawal {
 export interface SafeWithdrawalRecipient {
   amount: string;
   destination: string;
+  mixAddress?: never;
   tag?: string;
 }
 
 export interface SafeMixinRecipient {
   mixAddress: MixAddress;
+  destination?: never;
   amount: string;
 }
 
 export type SafeTransactionRecipient = SafeWithdrawalRecipient | SafeMixinRecipient;
 
 export interface SafeWithdrawalFee {
-  type: 'withdrawal_fee';
-  amount: string;
+  type: string;
   asset_id: string;
-  priority: number;
+  amount: string;
 }
 
 export interface SafeCollection {

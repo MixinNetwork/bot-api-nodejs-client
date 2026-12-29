@@ -1,5 +1,4 @@
-import BigNumber from 'bignumber.js';
-import type { InvoiceEntry, MixinInvoice } from '../types';
+import type { InvoiceEntry, MixAddress, MixinInvoice } from '../types';
 import Encoder from './encoder';
 import { getMixAddressBuffer, parseMixAddress, parseMixAddressBuffer } from './address';
 import { newHash } from './uniq';
@@ -7,12 +6,35 @@ import { base64RawURLDecode, base64RawURLEncode } from './base64';
 import { Decoder } from './decoder';
 import { formatUnits, IntegerPrecision, parseInteger } from './amount';
 import { hashParam } from './path';
+import { isStorageRecipient } from './recipient';
 import { ExtraSizeGeneralLimit, ExtraSizeStorageCapacity, estimateStorageCost, ReferencesCountLimit } from './safe';
 import { XINAssetID } from '../../constant';
 
 export const MixinInvoicePrefix = 'MIN';
 export const MixinInvoiceVersion = 0;
 export const MixinInvoiceRecipientMaxLength = 1024;
+const InvoiceAmountMaxLength = 128;
+
+const validateInvoiceAsset = (recipient: MixAddress, assetID: string) => {
+  if (isStorageRecipient(recipient) && assetID.toLowerCase() !== XINAssetID) throw new Error('storage requires XIN');
+};
+
+const parseInvoiceAmount = (amount: string) => {
+  if (typeof amount !== 'string' || amount.length > InvoiceAmountMaxLength) {
+    throw new Error(`invalid amount of entry: ${amount}`);
+  }
+  let units;
+  try {
+    units = parseInteger(amount);
+  } catch {
+    throw new Error(`invalid amount of entry: ${amount}`);
+  }
+  // Fixed-point encoding needs one byte for the decimal point in addition to the base-unit digits.
+  if (units.e !== null && units.e + 2 > InvoiceAmountMaxLength) throw new Error(`invalid amount of entry: ${amount}`);
+  return units;
+};
+
+const formatInvoiceAmount = (amount: string) => formatUnits(parseInvoiceAmount(amount), IntegerPrecision).toFixed(IntegerPrecision);
 
 export const parseMixinInvoice = (s: string) => {
   try {
@@ -46,10 +68,10 @@ export const parseMixinInvoice = (s: string) => {
       if (dec.buf.length < 32) return undefined;
       const trace_id = dec.readUUID();
       const asset_id = dec.readUUID();
+      validateInvoiceAsset(recipient, asset_id);
       const amountLength = dec.readByte();
-      if (amountLength > 128 || amountLength > dec.buf.length) return undefined;
-      const amount = dec.readSubarray(amountLength).toString();
-      parseInteger(amount);
+      if (amountLength > InvoiceAmountMaxLength || amountLength > dec.buf.length) return undefined;
+      const amount = formatInvoiceAmount(dec.readSubarray(amountLength).toString());
       const extraLength = dec.readInt();
       if (extraLength > dec.buf.length) return undefined;
       const extra = dec.readSubarray(extraLength);
@@ -96,6 +118,8 @@ export const newMixinInvoice = (recipient: string) => {
 };
 
 export const attachInvoiceEntry = (invoice: MixinInvoice, entry: InvoiceEntry) => {
+  validateInvoiceAsset(invoice.recipient, entry.asset_id);
+  parseInvoiceAmount(entry.amount);
   if (entry.extra.byteLength >= ExtraSizeGeneralLimit) {
     throw new Error('invalid extra length');
   }
@@ -114,7 +138,7 @@ export const attachInvoiceEntry = (invoice: MixinInvoice, entry: InvoiceEntry) =
 };
 
 export const attachStorageEntry = (invoice: MixinInvoice, trace_id: string, extra: Buffer) => {
-  const amount = estimateStorageCost(extra).toString();
+  const amount = estimateStorageCost(extra).toFixed();
   const entry: InvoiceEntry = {
     trace_id,
     asset_id: XINAssetID,
@@ -130,7 +154,7 @@ export const isStorageEntry = (entry: InvoiceEntry) => {
   if (entry.asset_id.toLowerCase() !== XINAssetID || entry.extra.byteLength <= ExtraSizeGeneralLimit || entry.extra.byteLength > ExtraSizeStorageCapacity) return false;
   const expected = parseInteger(estimateStorageCost(entry.extra));
   try {
-    return expected.eq(parseInteger(entry.amount));
+    return expected.eq(parseInvoiceAmount(entry.amount));
   } catch {
     return false;
   }
@@ -155,21 +179,10 @@ export const getInvoiceBuffer = (invoice: MixinInvoice) => {
   enc.write(Buffer.from([invoice.entries.length]));
 
   invoice.entries.forEach((entry, entryIndex) => {
+    validateInvoiceAsset(invoice.recipient, entry.asset_id);
     enc.writeUUID(entry.trace_id);
     enc.writeUUID(entry.asset_id);
-    let parsedAmount: BigNumber;
-    try {
-      parsedAmount = parseInteger(entry.amount);
-    } catch {
-      throw new Error(`invalid amount of entry: ${entry.amount}`);
-    }
-    if (parsedAmount.e !== null && parsedAmount.e > 126) {
-      throw new Error(`invalid amount of entry: ${entry.amount}`);
-    }
-    const amount = formatUnits(parsedAmount, IntegerPrecision).toFixed(IntegerPrecision);
-    if (amount.length > 128) {
-      throw new Error(`invalid amount of entry: ${amount}`);
-    }
+    const amount = formatInvoiceAmount(entry.amount);
     enc.write(Buffer.from([amount.length]));
     enc.write(Buffer.from(amount));
     if (entry.extra.length > ExtraSizeStorageCapacity) {

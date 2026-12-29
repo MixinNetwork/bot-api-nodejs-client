@@ -5,7 +5,7 @@ export * from './base64';
 export * from './computer';
 export * from './decoder';
 export * from './ed25519';
-export * from './encoder';
+export { AggregatedSignaturePrefix, Encoder, bigNumberToBytes, integerToBytes, magic, putUvarInt } from './encoder';
 export * from './inscription';
 export * from './invoice';
 export * from './multisigs';

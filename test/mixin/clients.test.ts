@@ -1,7 +1,7 @@
 import { cbc } from '@noble/ciphers/aes.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { numberToBytesLE } from '@noble/curves/utils.js';
-import axios, { type AxiosInstance } from 'axios';
+import axios, { type AxiosAdapter, type AxiosInstance } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { AppKeystoreClient } from '../../src/client/app';
 import { AttachmentKeystoreClient } from '../../src/client/attachment';
@@ -19,8 +19,10 @@ import type {
   NetworkChainResponse,
   NetworkPriceResponse,
   NetworkSnapshotResponse,
+  SafeAsset,
   SafePendingDepositResponse,
   SafeSnapshot,
+  SafeWithdrawalFee,
   SequencerTransactionRequest,
 } from '../../src/client/types';
 import { base64RawURLDecode } from '../../src/client/utils/base64';
@@ -97,6 +99,29 @@ describe('API clients', () => {
     expect(post).toHaveBeenCalledWith(path, { circle_id: circleID, action });
   });
 
+  it('skips attachment creation when the upload was already canceled', async () => {
+    const post = vi.fn();
+    const client = AttachmentKeystoreClient({ post } as unknown as AxiosInstance);
+    await expect(client.upload(Buffer.from('data'), { signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('does not start the PUT if canceled during attachment creation', async () => {
+    const controller = new AbortController();
+    const post = vi.fn().mockResolvedValue({ upload_url: 'https://upload.example.test/object' });
+    const client = AttachmentKeystoreClient({ post } as unknown as AxiosInstance);
+    const createSpy = vi.spyOn(axios, 'create').mockReturnValue(vi.fn() as unknown as AxiosInstance);
+    try {
+      const upload = client.upload(Buffer.from('data'), { signal: controller.signal });
+      controller.abort();
+      await expect(upload).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+      expect(post).toHaveBeenCalledWith('/attachments', undefined, { signal: controller.signal });
+      expect(createSpy).not.toHaveBeenCalled();
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
   it('supports Node Buffer upload with maxBodyLength and timeout in AttachmentKeystoreClient.upload', async () => {
     const post = vi.fn().mockResolvedValue({
       attachment_id: id,
@@ -108,13 +133,19 @@ describe('API clients', () => {
     try {
       const client = AttachmentKeystoreClient({ post } as unknown as AxiosInstance);
       const data = Buffer.from('hello attachment');
-      const result = await client.upload(data, { timeout: 15000, contentType: 'text/plain' });
+      const { signal } = new AbortController();
+      const options = { timeout: 15000, contentType: 'text/plain', signal };
+      const upload = client.upload(data, options);
+      options.signal = AbortSignal.abort();
+      const result = await upload;
 
       expect(result).toEqual({ attachment_id: id, view_url: 'https://view.example.test/object' });
+      expect(post).toHaveBeenCalledWith('/attachments', undefined, { signal });
       expect(uploadRequest).toHaveBeenCalledWith(
         expect.objectContaining({
           url: 'https://upload.example.test/object',
           method: 'PUT',
+          signal,
           data,
           timeout: 15000,
           maxContentLength: 2147483648,
@@ -125,6 +156,52 @@ describe('API clients', () => {
           }),
         }),
       );
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  it('uploads only the selected Uint8Array bytes after Axios transforms the request', async () => {
+    const post = vi.fn().mockResolvedValue({ attachment_id: id, upload_url: 'https://upload.example.test/object' });
+    const adapter = vi.fn<AxiosAdapter>(async config => ({ config, data: null, status: 200, statusText: 'OK', headers: {} }));
+    const uploadClient = axios.create({ adapter });
+    const createSpy = vi.spyOn(axios, 'create').mockReturnValue(uploadClient);
+    try {
+      const client = AttachmentKeystoreClient({ post } as unknown as AxiosInstance);
+      const bytes = new Uint8Array([10, 20, 30, 40]);
+      await client.upload(bytes.subarray(1, 3));
+      await client.upload(bytes.subarray(2, 2));
+      expect(Buffer.from(adapter.mock.calls[0][0].data)).toEqual(Buffer.from([20, 30]));
+      expect(Buffer.from(adapter.mock.calls[1][0].data)).toHaveLength(0);
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  it('streams Web ReadableStream attachments through the Axios fetch adapter', async () => {
+    const upload_url = 'https://upload.example.test/object';
+    const post = vi.fn().mockResolvedValue({ attachment_id: id, upload_url });
+    const fetch = vi.fn(async (input: Request | URL | string) => {
+      const request = new Request(input);
+      expect(request.method).toBe('PUT');
+      expect(request.url).toBe(upload_url);
+      expect(request.headers.get('Content-Type')).toBe('image/png');
+      expect(Buffer.from(await request.arrayBuffer())).toEqual(Buffer.from([1, 2, 3]));
+      return new Response(null, { status: 200 });
+    });
+    const uploadClient = axios.create({ env: { fetch }, adapter: vi.fn().mockRejectedValue(new Error('unexpected adapter')) });
+    const createSpy = vi.spyOn(axios, 'create').mockReturnValue(uploadClient);
+    try {
+      const client = AttachmentKeystoreClient({ post } as unknown as AxiosInstance);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2]));
+          controller.enqueue(new Uint8Array([3]));
+          controller.close();
+        },
+      });
+      await expect(client.upload(stream, { contentType: 'image/png' })).resolves.toMatchObject({ attachment_id: id });
+      expect(fetch).toHaveBeenCalledOnce();
     } finally {
       createSpy.mockRestore();
     }
@@ -183,6 +260,25 @@ describe('API clients', () => {
         pin_base64: expect.stringMatching(/^[A-Za-z0-9_-]+$/),
       }),
     );
+  });
+
+  it('matches Go Asset and AssetFee for Safe asset queries', async () => {
+    const asset: Pick<SafeAsset, 'type' | 'amount' | 'fee' | 'reserve' | 'snapshots_count' | 'capitalization' | 'liquidity' | 'level'> = {
+      type: 'asset',
+      amount: '1',
+      fee: '0.01',
+      reserve: '100',
+      snapshots_count: 2,
+      capitalization: 42.5,
+      liquidity: '20',
+      level: 1,
+    };
+    const fee: SafeWithdrawalFee = { type: 'withdrawal_fee', asset_id: id, amount: '0.01' };
+    const get = vi.fn().mockResolvedValueOnce(asset).mockResolvedValueOnce([fee]);
+    const client = SafeKeystoreClient({ get } as unknown as AxiosInstance, keystore);
+    await expect(client.fetchAsset(id)).resolves.toEqual(asset);
+    await expect(client.fetchFee(id, 'destination')).resolves.toEqual([fee]);
+    expect(get).toHaveBeenLastCalledWith(`/safe/assets/${id}/fees`, { params: { destination: 'destination' } });
   });
 
   it('aligns response TypeScript interfaces with Mixin API wire schemas', () => {

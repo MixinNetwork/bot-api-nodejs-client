@@ -44,6 +44,17 @@ describe('amount conversion', () => {
   });
 
   describe('parseInteger', () => {
+    it('encodes bigint amounts exactly and rejects negative values', () => {
+      const amount = 9007199254740993n;
+      const units = (amount * 100000000n).toString();
+      expect(parseInteger(0n).isZero()).toBe(true);
+      expect(parseInteger(amount).toFixed()).toBe(units);
+      const encoder = new Encoder(undefined);
+      encoder.writeAmount(amount);
+      expect(new Decoder(encoder.buffer()).readBigInteger().toFixed()).toBe(units);
+      expect(() => parseInteger(-1n)).toThrow('invalid integer');
+    });
+
     it.each([
       { input: '10000', expected: '10000.00000000' },
       { input: '8273', expected: '8273.00000000' },

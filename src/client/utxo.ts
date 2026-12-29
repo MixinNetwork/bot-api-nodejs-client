@@ -16,6 +16,7 @@ import { blake3Hash, deriveGhostPublicKey, getPublicFromMainnetAddress, getTotal
 import { buildClient } from './utils/client';
 import { edwards25519 as ed, newKeyFromSeed } from './utils/ed25519';
 import { uuidOrHashParam } from './utils/path';
+import { isValidRecipientThreshold, validateRecipientDestinations } from './utils/recipient';
 
 export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
   outputs: (params: OutputsRequest): Promise<UtxoOutput[]> =>
@@ -101,8 +102,9 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
    * receivers will be sorted in the function
    */
   ghostKey: async (recipients: SafeTransactionRecipient[], trace: string, spendPrivateKey: string): Promise<(GhostKey | undefined)[]> => {
+    validateRecipientDestinations(recipients);
     const traceHash = blake3Hash(Buffer.from(trace));
-    const hasXinRecipient = recipients.some(r => !('destination' in r) && r.mixAddress.xinMembers.length > 0);
+    const hasXinRecipient = recipients.some(r => r.destination === undefined && r.mixAddress.xinMembers.length > 0);
     let privSpend: Buffer | undefined;
     if (hasXinRecipient || spendPrivateKey) {
       if (typeof spendPrivateKey !== 'string' || (spendPrivateKey.length !== 64 && spendPrivateKey.length !== 128) || !/^[0-9a-fA-F]+$/.test(spendPrivateKey)) {
@@ -114,9 +116,10 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
     const uuidRequests: GhostKeyRequest[] = [];
 
     recipients.forEach((r, i) => {
-      if ('destination' in r) return;
+      if (r.destination !== undefined) return;
 
       const ma = r.mixAddress;
+      if (!isValidRecipientThreshold(ma)) throw new Error(`invalid threshold: ${ma.threshold}`);
       const seedHash = blake3Hash(Buffer.concat([traceHash, Buffer.from(integerToBytes(i))]));
       if (ma.xinMembers.length) {
         const privHash = blake3Hash(Buffer.concat([seedHash, privSpend!]));

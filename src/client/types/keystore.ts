@@ -1,6 +1,7 @@
 /** Credentials used to sign requests, including before a session is issued. */
 export interface SessionKeystore {
   app_id: string;
+  /** 32-byte Ed25519 seed encoded as 64 hexadecimal characters. */
   session_private_key: string;
   session_id?: string;
 }
@@ -16,6 +17,7 @@ export interface OAuthKeystore {
   app_id: string;
   scope: string;
   authorization_id: string;
+  /** 32-byte Ed25519 seed encoded as 64 hexadecimal characters. */
   session_private_key: string;
 }
 

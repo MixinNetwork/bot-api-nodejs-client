@@ -137,6 +137,15 @@ describe('UTXO client', () => {
     });
   });
 
+  it('rejects ambiguous recipients before requesting any ghost keys', async () => {
+    const post = vi.fn();
+    const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
+    const recipient = { amount: '1', mixAddress: { version: 2, threshold: 1, uuidMembers: [firstID], xinMembers: [] } };
+    // @ts-expect-error Simulate a JavaScript caller providing both destinations.
+    await expect(client.ghostKey([recipient, { ...recipient, destination: 'address' }], 'trace-id', '')).rejects.toThrow('cannot specify both destination and mixAddress');
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('does not request ghost keys for withdrawal recipients', async () => {
     const post = vi.fn();
     const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
@@ -167,6 +176,8 @@ describe('UTXO client', () => {
     };
     const seedHex = '33'.repeat(32);
     const expandedHex = `${seedHex}${'44'.repeat(32)}`;
+    const invalid = { ...xinRecipient, mixAddress: { ...xinRecipient.mixAddress, threshold: 2 } };
+    await expect(client.ghostKey([invalid], 'trace-id', seedHex)).rejects.toThrow('invalid threshold');
     const fromSeed = await client.ghostKey([xinRecipient], 'trace-id', seedHex);
     const fromExpanded = await client.ghostKey([xinRecipient], 'trace-id', expandedHex);
     expect(fromExpanded).toEqual(fromSeed);

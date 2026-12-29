@@ -3,7 +3,8 @@ import { stringify, parse } from 'uuid';
 import type { MixAddress } from '../types';
 import { newHash } from './uniq';
 import { checkPublicKey, newKeyFromSeed, publicFromPrivate } from './ed25519';
-import { MaxMembers, MaxThreshold } from './multisigs';
+import { MaxMembers } from './multisigs';
+import { isValidRecipientThreshold } from './recipient';
 
 export const MainAddressPrefix = 'XIN';
 export const MixAddressPrefix = 'MIX';
@@ -12,6 +13,8 @@ export const MixAddressVersion = 2;
 // Base58 max encoded lengths: ceil(68 * log58(256)) = 93, ceil((3 + 64 * 64 + 4) * log58(256)) = 5604
 const MainAddressMaxEncodedLength = 93;
 const MixAddressMaxEncodedLength = 5604;
+
+const hasValidMainnetKeys = (payload: Uint8Array) => checkPublicKey(payload.subarray(0, 32)) && checkPublicKey(payload.subarray(32));
 
 export const getPublicFromMainnetAddress = (address: string) => {
   try {
@@ -27,7 +30,7 @@ export const getPublicFromMainnetAddress = (address: string) => {
     const msg = Buffer.concat([Buffer.from(MainAddressPrefix), Buffer.from(payload)]);
     const checksum = newHash(msg);
     if (!checksum.subarray(0, 4).equals(Buffer.from(data.subarray(data.length - 4)))) return undefined;
-    if (!checkPublicKey(payload.subarray(0, 32)) || !checkPublicKey(payload.subarray(32, 64))) return undefined;
+    if (!hasValidMainnetKeys(payload)) return undefined;
     return Buffer.from(payload);
   } catch {
     return undefined;
@@ -60,37 +63,28 @@ export const parseMixAddressBuffer = (payload: Buffer | Uint8Array): MixAddress 
   const threshold = payload.at(1);
   const total = payload.at(2);
   if (version !== MixAddressVersion) return undefined;
-  if (!threshold || threshold > MaxThreshold || !total || total > MaxMembers) return undefined;
+  if (!threshold || !total || total > MaxMembers) return undefined;
 
   const memberData = payload.subarray(3);
-  const members: string[] = [];
+  const ma: MixAddress = { version, threshold, uuidMembers: [], xinMembers: [] };
   if (memberData.length === total * 16) {
-    for (let i = 0; i < total; i++) {
-      const id = stringify(memberData, 16 * i);
-      members.push(id);
+    try {
+      for (let i = 0; i < total; i++) {
+        ma.uuidMembers.push(stringify(memberData, 16 * i));
+      }
+    } catch {
+      return undefined;
     }
-    return {
-      version,
-      uuidMembers: members,
-      xinMembers: [],
-      threshold,
-    };
-  }
-  if (memberData.length === total * 64) {
+  } else if (memberData.length === total * 64) {
     for (let i = 0; i < total; i++) {
       const pub = memberData.subarray(64 * i, 64 * (i + 1));
-      const addr = getMainnetAddressFromPublic(Buffer.from(pub));
-      members.push(addr);
+      if (!hasValidMainnetKeys(pub)) return undefined;
+      ma.xinMembers.push(getMainnetAddressFromPublic(Buffer.from(pub)));
     }
-    return {
-      version,
-      uuidMembers: [],
-      xinMembers: members,
-      threshold,
-    };
+  } else {
+    return undefined;
   }
-
-  return undefined;
+  return isValidRecipientThreshold(ma) ? ma : undefined;
 };
 
 export const parseMixAddress = (address: string): MixAddress | undefined => {
@@ -125,8 +119,7 @@ export const getMixAddressBuffer = (ma: MixAddress) => {
   if (members.length === 0 || members.length > MaxMembers) {
     throw new Error(`invalid members length: ${members.length}`);
   }
-  const maxThreshold = isUUID ? members.length : MaxThreshold;
-  if (!Number.isInteger(ma.threshold) || ma.threshold < 1 || ma.threshold > maxThreshold) {
+  if (!isValidRecipientThreshold(ma)) {
     throw new Error(`invalid threshold: ${ma.threshold}`);
   }
 

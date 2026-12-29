@@ -1,17 +1,6 @@
 import { v4 } from 'uuid';
-import type {
-  GhostKey,
-  InscriptionDeploy,
-  InscriptionDistribute,
-  InscriptionInscribe,
-  InscriptionOccupy,
-  InscriptionOperation,
-  SafeOutputsRequest,
-  SafeTransactionRecipient,
-  SafeUtxoOutput,
-  SequencerTransactionRequest,
-  TransactionRequest,
-} from '../types';
+import type { GhostKey, InscriptionOperation, SafeOutputsRequest, SafeTransactionRecipient, SafeUtxoOutput, SequencerTransactionRequest, TransactionRequest } from '../types';
+import { hashParam } from './path';
 import { buildSafeTransaction, buildSafeTransactionRecipient, encodeSafeTransaction, signSafeTransaction } from './safe';
 
 export const InscriptionModeInstant = 1;
@@ -25,6 +14,33 @@ export interface InscriptionUtxoClient {
 }
 
 export const buildInscriptionOperationExtra = (operation: InscriptionOperation): Buffer => Buffer.from(JSON.stringify(operation), 'utf8');
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isSequence = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+const isInscriptionOperation = (op: unknown): op is InscriptionOperation => {
+  if (!isRecord(op)) return false;
+  if (op.operation === 'inscribe') {
+    return typeof op.recipient === 'string' && (op.content === undefined || typeof op.content === 'string');
+  }
+  if (op.operation === 'occupy') return isSequence(op.sequence);
+  // The Go SDK uses "distribute" as both the field name and its value.
+  if (op.distribute === 'distribute') return isSequence(op.sequence);
+
+  const { treasury } = op;
+  return (
+    op.version === 1 &&
+    (op.mode === InscriptionModeInstant || op.mode === InscriptionModeDone) &&
+    typeof op.supply === 'string' &&
+    typeof op.unit === 'string' &&
+    typeof op.symbol === 'string' &&
+    typeof op.name === 'string' &&
+    typeof op.icon === 'string' &&
+    (op.checksum === undefined || typeof op.checksum === 'string') &&
+    (treasury === undefined || (isRecord(treasury) && typeof treasury.ratio === 'string' && typeof treasury.recipient === 'string'))
+  );
+};
 
 export const decodeInscriptionOperationExtra = (extra: Buffer | string): InscriptionOperation => {
   let data: Buffer;
@@ -44,12 +60,8 @@ export const decodeInscriptionOperationExtra = (extra: Buffer | string): Inscrip
   }
   if (!operation || typeof operation !== 'object') throw new Error('invalid inscription operation extra');
 
-  const op = operation as Record<string, unknown>;
-  if (op.operation === 'inscribe' && typeof op.recipient === 'string') return operation as InscriptionInscribe;
-  if (op.distribute === 'distribute' && Number.isInteger(op.sequence) && (op.sequence as number) >= 0) return operation as InscriptionDistribute;
-  if (op.operation === 'occupy' && Number.isInteger(op.sequence) && (op.sequence as number) >= 0) return operation as InscriptionOccupy;
-  if (op.version === 1 && (op.mode === InscriptionModeInstant || op.mode === InscriptionModeDone)) return operation as InscriptionDeploy;
-  throw new Error('unknown inscription operation');
+  if (!isInscriptionOperation(operation)) throw new Error('unknown inscription operation');
+  return operation;
 };
 
 export interface InscriptionOutputRequest {
@@ -59,6 +71,7 @@ export interface InscriptionOutputRequest {
 }
 
 export const getInscriptionOutput = async (utxo: InscriptionUtxoClient, inscriptionHash: string, request: InscriptionOutputRequest = {}): Promise<SafeUtxoOutput> => {
+  const targetHash = hashParam(inscriptionHash).toLowerCase();
   const { members, threshold, limit = 500 } = request;
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
     throw new Error(`invalid limit: ${limit}`);
@@ -75,7 +88,7 @@ export const getInscriptionOutput = async (utxo: InscriptionUtxoClient, inscript
       limit,
     });
 
-    const found = outputs.find(o => o.inscription_hash === inscriptionHash);
+    const found = outputs.find(o => o.inscription_hash?.toLowerCase() === targetHash);
     if (found) return found;
 
     if (outputs.length < limit) break;
@@ -114,36 +127,44 @@ export type SafeTransferInscriptionRequest = Omit<TransferInscriptionParams, 'sp
  * entirely: inscriptions can't be split or merged, and no change is allowed.
  */
 export const transferInscription = async (utxo: InscriptionUtxoClient, params: TransferInscriptionParams): Promise<SequencerTransactionRequest[]> => {
-  let utxoOutput = params.utxo;
+  const { threshold, inscriptionHash } = params;
+  const receivers = [...params.receivers];
+  // Inscription recipients must be able to satisfy the threshold even for XIN addresses.
+  if (!Number.isInteger(threshold) || threshold < 1 || threshold > receivers.length) throw new Error(`invalid threshold: ${threshold}`);
+  let utxoOutput = params.utxo ? { ...params.utxo } : undefined;
   if (!utxoOutput) {
-    if (!params.inscriptionHash) throw new Error('either utxo or inscriptionHash is required to transfer an inscription');
-    utxoOutput = await getInscriptionOutput(utxo, params.inscriptionHash, {
+    if (inscriptionHash === undefined) throw new Error('either utxo or inscriptionHash is required to transfer an inscription');
+    utxoOutput = await getInscriptionOutput(utxo, inscriptionHash, {
       members: params.members,
       threshold: params.ownershipThreshold,
     });
   }
 
   if (!utxoOutput.inscription_hash) throw new Error('the output does not carry an inscription');
-  if (params.inscriptionHash && utxoOutput.inscription_hash !== params.inscriptionHash) throw new Error('inscription hash mismatch');
+  const outputHash = hashParam(utxoOutput.inscription_hash).toLowerCase();
+  if (inscriptionHash !== undefined && outputHash !== hashParam(inscriptionHash).toLowerCase()) throw new Error('inscription hash mismatch');
   if (utxoOutput.state !== 'unspent') throw new Error(`the inscription output is ${utxoOutput.state}`);
 
   const request_id = params.request_id ?? v4();
   const extra = params.memo ? Buffer.from(params.memo, 'utf8') : Buffer.alloc(0);
-  const recipients = [buildSafeTransactionRecipient(params.receivers, params.threshold, utxoOutput.amount)];
+  const recipients = [buildSafeTransactionRecipient(receivers, threshold, utxoOutput.amount)];
 
   const ghosts = await utxo.ghostKey(recipients, request_id, params.spendPrivateKey);
   const tx = buildSafeTransaction([utxoOutput], recipients, ghosts, extra);
   const raw = encodeSafeTransaction(tx);
 
   const verified = await utxo.verifyTransaction([{ raw, request_id }]);
-  if (!Array.isArray(verified) || verified.length !== 1 || !verified[0]?.views || verified[0].views.length !== tx.inputs.length) {
-    throw new Error('invalid views to sign the inscription transaction');
+  if (!Array.isArray(verified) || verified.length !== 1 || !verified[0]) {
+    throw new Error('invalid verification response');
   }
-  if (verified[0].request_id && verified[0].request_id !== request_id) {
+  if (verified[0].request_id !== request_id) {
     throw new Error(`unexpected verification request ID ${verified[0].request_id}`);
   }
-  if (verified[0].state && verified[0].state !== 'unspent') {
+  if (verified[0].state !== 'unspent') {
     throw new Error(`unexpected verification state ${verified[0].state}`);
+  }
+  if (!Array.isArray(verified[0].views) || verified[0].views.length !== tx.inputs.length) {
+    throw new Error('invalid views to sign the inscription transaction');
   }
 
   const signedRaw = signSafeTransaction(tx, verified[0].views, params.spendPrivateKey, params.signerIndex ?? 0, params.isSpendPrivateSum);
@@ -151,10 +172,10 @@ export const transferInscription = async (utxo: InscriptionUtxoClient, params: T
   if (!Array.isArray(sent) || sent.length !== 1 || !sent[0]) {
     throw new Error('invalid transaction submission response');
   }
-  if (sent[0].request_id && sent[0].request_id !== request_id) {
+  if (sent[0].request_id !== request_id) {
     throw new Error(`unexpected submission request ID ${sent[0].request_id}`);
   }
-  if (sent[0].raw_transaction && sent[0].raw_transaction !== signedRaw) {
+  if (sent[0].raw_transaction !== signedRaw) {
     throw new Error(`sequencer returned a different raw transaction for ${request_id}`);
   }
   return sent;

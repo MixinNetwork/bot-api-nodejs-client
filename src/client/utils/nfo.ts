@@ -24,9 +24,8 @@ const tokenToBytes = (token: string | number | bigint) => {
 
 /** Use a decimal string or bigint for token IDs above Number.MAX_SAFE_INTEGER. */
 export function buildTokenId(collection_id: string, token: string | number | bigint): string {
-  const tokenStr = tokenToBytes(token).toString('hex');
-  const msg = DefaultChain.replaceAll('-', '') + DefaultClass + collection_id.replaceAll('-', '') + tokenStr;
-  const res = md5(Buffer.from(msg, 'hex'));
+  const msg = Buffer.concat([UUIDParse(DefaultChain), Buffer.from(DefaultClass, 'hex'), UUIDParse(collection_id), tokenToBytes(token)]);
+  const res = md5(msg);
   const bytes = Buffer.from(res, 'hex');
   bytes[6] = (bytes[6] & 0x0f) | 0x30;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
@@ -89,18 +88,18 @@ export const decodeNfoMemo = (hexMemo: string) => {
     nm.chain = decoder.readUUID();
     if (nm.chain !== DefaultChain) throw Error(`Invalid NFO memo chain: ${nm.chain}`);
 
-    nm.class = decoder.readBytes();
+    nm.class = decoder.readSlice().toString('hex');
     if (nm.class !== DefaultClass) throw Error(`Invalid NFO memo class: ${nm.class}`);
 
-    const collection = decoder.readBytesBuffer();
+    const collection = decoder.readSlice();
     if (collection.byteLength !== 16) throw Error(`Invalid NFO memo collection length: ${collection.byteLength}`);
     nm.collection = stringify(collection);
 
-    const token = decoder.readBytes();
+    const token = decoder.readSlice().toString('hex');
     nm.token = token ? BigInt(`0x${token}`).toString() : '0';
   }
 
-  nm.extra = decoder.readBytes();
+  nm.extra = decoder.readSlice().toString('hex');
   if (decoder.buf.length !== 0) throw Error(`Invalid NFO memo trailing bytes: ${decoder.buf.length}`);
   return nm;
 };

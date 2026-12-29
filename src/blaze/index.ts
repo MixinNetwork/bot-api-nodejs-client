@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SessionKeystore } from '../client/types/keystore';
-import type { AppButtonView, AppCardMessageRequest } from '../client/types/message';
+import type { AppButtonView } from '../client/types/message';
 import { base64RawURLEncode } from '../client/utils/base64';
 import type { MessageView } from './protocol';
 import { MessageContext } from './context';
@@ -23,7 +23,14 @@ export interface BlazeSendMessage {
 }
 
 type Recipient = Pick<MessageView, 'conversation_id' | 'user_id'>;
-type Card = Pick<AppCardMessageRequest, 'title' | 'description' | 'action' | 'icon_url'>;
+
+// Blaze uses the Go client's single-action card format.
+interface Card {
+  title: string;
+  description: string;
+  action: string;
+  icon_url: string;
+}
 
 // data_base64 contains the JSON bytes. Go sorts map keys, preserves struct
 // field order and escapes HTML characters and the two Unicode line separators.

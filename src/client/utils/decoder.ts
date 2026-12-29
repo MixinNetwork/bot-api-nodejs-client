@@ -2,7 +2,7 @@ import { stringify } from 'uuid';
 import BigNumber from 'bignumber.js';
 import type { Aggregated, Input, Output } from '../types';
 import { MaximumEncodingInt, formatUnits } from './amount';
-import { magic } from './encoder';
+import { magic, validateSliceLength } from './encoder';
 
 const empty = Buffer.from([0x00, 0x00]);
 const DecoderInputIndexLimit = 1024;
@@ -57,14 +57,16 @@ export class Decoder {
     return value;
   }
 
-  readBytes() {
-    const len = this.readByte();
-    return this.readSubarray(len).toString('hex');
+  /** Reads a buffer with a big-endian uint16 length written by Encoder.writeBytes(). */
+  readBytes(): Buffer {
+    return this.readSubarray(this.readInt());
   }
 
-  readBytesBuffer() {
-    const len = this.readByte();
-    return this.readSubarray(len);
+  /** Reads up to 128 bytes with a uint8 length written by Encoder.writeSlice(). */
+  readSlice(): Buffer {
+    const length = this.readByte();
+    validateSliceLength(length);
+    return this.readSubarray(length);
   }
 
   readSubarray(end: number) {
@@ -108,12 +110,11 @@ export class Decoder {
 
   /** Decodes a safe integer. Use readBigInteger() for larger values. */
   readInteger() {
-    const len = this.readInt();
-    return bytesToInterger(this.readSubarray(len));
+    return bytesToInterger(this.readBytes());
   }
 
   readBigInteger() {
-    return bytesToBigNumber(this.readSubarray(this.readInt()));
+    return bytesToBigNumber(this.readBytes());
   }
 
   decodeInput() {
@@ -125,17 +126,15 @@ export class Decoder {
       index,
     };
 
-    const lenGenesis = this.readInt();
-    if (lenGenesis > 0) {
-      input.genesis = this.readSubarray(lenGenesis).toString('hex');
+    const genesis = this.readBytes();
+    if (genesis.length > 0) {
+      input.genesis = genesis.toString('hex');
     }
 
     if (this.readMagic()) {
       const chain = this.readSubarray(32).toString('hex');
-      const assetLength = this.readInt();
-      const asset = this.readSubarray(assetLength).toString();
-      const transactionLength = this.readInt();
-      const transaction = this.readSubarray(transactionLength).toString();
+      const asset = this.readBytes().toString();
+      const transaction = this.readBytes().toString();
       const depositIndex = this.readUInt64();
       // toFixed() renders plain decimals; toString() would give "1e-8" for dust.
       const amount = formatUnits(this.readBigInteger(), 8).toFixed();
@@ -150,8 +149,7 @@ export class Decoder {
     }
 
     if (this.readMagic()) {
-      const groupLength = this.readInt();
-      const group = this.readSubarray(groupLength).toString();
+      const group = this.readBytes().toString();
       const batch = this.readUInt64();
       // toFixed() renders plain decimals; toString() would give "1e-8" for dust.
       const amount = formatUnits(this.readBigInteger(), 8).toFixed();
@@ -179,8 +177,7 @@ export class Decoder {
       keys.push(this.readSubarray(32).toString('hex'));
     }
     const mask = this.readSubarray(32).toString('hex');
-    const lenScript = this.readInt();
-    const script = this.readSubarray(lenScript).toString('hex');
+    const script = this.readBytes().toString('hex');
 
     const output: Output = {
       type,
@@ -192,10 +189,8 @@ export class Decoder {
     };
 
     if (this.readMagic()) {
-      const addressLength = this.readInt();
-      const address = this.readSubarray(addressLength).toString();
-      const tagLength = this.readInt();
-      const tag = this.readSubarray(tagLength).toString();
+      const address = this.readBytes().toString();
+      const tag = this.readBytes().toString();
       output.withdrawal = {
         address,
         tag,
@@ -228,8 +223,7 @@ export class Decoder {
         signers.push(this.readInt());
       }
     } else if (typ === AggregatedSignatureOrdinaryMask) {
-      const len = this.readInt();
-      const masks = this.readSubarray(len);
+      const masks = this.readBytes();
       for (let i = 0; i < masks.length; i++) {
         const ctr = masks[i];
         for (let j = 0; j < 8; j++) {

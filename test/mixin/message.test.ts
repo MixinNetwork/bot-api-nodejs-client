@@ -40,6 +40,22 @@ describe('message client', () => {
     expect(JSON.parse(base64RawURLDecode(message.data_base64).toString())).toEqual({ sticker_id: 'sticker-id' });
   });
 
+  it('serializes and posts an app card with actions', async () => {
+    const post = vi.fn().mockResolvedValue(undefined);
+    const client = MessageKeystoreClient({ post } as unknown as AxiosInstance, keystore);
+    const card = {
+      app_id: keystore.app_id,
+      cover_url: 'https://example.com/cover',
+      title: 'Card',
+      description: 'Example',
+      actions: [{ label: 'Open', color: '#123456', action: 'https://example.com' }],
+    };
+    const message = await client.sendAppCard(recipientID, card);
+    expect(message.category).toBe('APP_CARD');
+    expect(JSON.parse(base64RawURLDecode(message.data_base64).toString())).toEqual(card);
+    expect(post).toHaveBeenCalledWith('/messages', [message]);
+  });
+
   it('forwards acknowledgement, batch, one, and legacy payload shapes', async () => {
     const post = vi.fn().mockResolvedValue(undefined);
     const client = MessageKeystoreClient({ post } as unknown as AxiosInstance, keystore);

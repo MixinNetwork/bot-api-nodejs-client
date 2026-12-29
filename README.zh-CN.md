@@ -46,11 +46,19 @@ async function getMe() {
 }
 ```
 
-所有 Mixin API 请求（包括网络查询和 OAuth token 交换）都必须传入 keystore。`MixinApi({ keystore })` 和独立客户端均要求该参数，Authorization 请求头不能代替 keystore。SDK 会自动签名请求。
+`MixinApi({ keystore })` 和需要认证的独立客户端（如 `UserClient`）使用 keystore 自动签名。`NetworkClient`、`OAuthClient`、`ExternalClient` 和 `CodeClient` 可省略 keystore，直接调用公开接口。需要认证的接口仍需传入 `{ keystore }`。SDK 会覆盖或移除手动设置的 `Authorization` 请求头。
+
+```js
+const { NetworkClient } = require('@mixin.dev/mixin-node-sdk');
+
+NetworkClient().info().then(console.log).catch(console.error);
+```
 
 SDK 已移除 `request()` 方法及其业务别名。`MixinApi` 和独立客户端的通用 HTTP 请求统一使用 `client.httpRequest(config)`。
 
 SDK 不再导出 `buildClient`、`createAxiosClient`、`createRequestClient` 和相关内部工厂类型。请使用 `MixinApi` 或 `UserClient` 等独立客户端。
+
+读写二进制数据时，`writeBytes()` 与 `readBytes()` 使用大端 uint16 长度前缀，`writeSlice()` 与 `readSlice()` 使用 uint8 长度前缀，最多支持 128 字节。两个读取方法均返回 `Buffer`。读取单字节长度前缀的字段时，请将旧版 `readBytesBuffer()` 替换为 `readSlice()`，将旧版 `readBytes()` 替换为 `readSlice().toString('hex')`。
 
 在 `requestConfig` 中传入 `userAgent`，即可设置 HTTP 请求的 User-Agent。独立客户端也支持此选项，其优先级高于 `requestConfig.headers['User-Agent']`。未设置时保持现有请求头行为。
 
@@ -98,36 +106,30 @@ client.loop(handler, { signal: shutdown.signal }).catch(error => {
 - 发送方法均返回 Promise。遇到错误码 429、7000、7001，或错误码和状态码中任一为 5xx 时，SDK 等待 3 秒后重试，并沿用原消息 ID。跨连接重复投递时，可按[示例](example/blaze.js)显式指定固定的回复 ID。
 - **迁移说明**　`BlazeKeystoreClient` 是 `BlazeClient` 的别名。请传入包含 `app_id`、`session_id`、`session_private_key` 的会话凭据。将客户端配置中的 `syncAck: true` 改为监听器上的 `syncAck: () => true`。使用 `AbortSignal` 替代 `stopLoop()`，通过捕获 Promise 异常替代 `onError`。连接结束时，传给回调的信号会被取消。已移除原始连接访问、底层辅助函数和转账、会话专用回调。
 
-3. OAuth 授权
+3. 使用 PKCE 进行 OAuth 授权
+
+每次发起授权时调用一次 `getChallenge()`。将 `challenge` 随授权请求发送，把 `verifier` 保存在本次登录的会话中。收到回调后，将授权码和原来的 `verifier` 传给 `exchangeCode`。交换授权码时无需 keystore，后续请求使用返回的客户端签名。
 
 ```js
-const { MixinApi, getED25519KeyPair, base64RawURLEncode } = require('@mixin.dev/mixin-node-sdk');
+const { MixinApi, OAuthClient, getChallenge, getED25519KeyPair, base64RawURLEncode } = require('@mixin.dev/mixin-node-sdk');
 
-const code = ''; // from OAuth url
-const app_id = ''; // app_id of your bot
-const client_secret = ''; // OAuth Client Secret of your bot
+const { challenge, verifier } = getChallenge();
 
-const { seed, publicKey } = getED25519KeyPair(); // Generate random seed and ed25519 key pairs
-
-// 登录前使用刚生成的私钥为 token 交换请求签名，此时还没有 session。
-let client = MixinApi({
-  keystore: { app_id, session_private_key: Buffer.from(seed).toString('hex') },
-});
-const { scope, authorization_id } = await client.oauth.getToken({
-  client_id: app_id,
-  code,
-  ed25519: base64RawURLEncode(publicKey),
-  client_secret,
-});
-const keystore = {
-  app_id,
-  scope,
-  authorization_id,
-  session_private_key: Buffer.from(seed).toString('hex'),
-};
-client = MixinApi({ keystore });
-const user = await client.user.profile();
+async function exchangeCode(app_id, code, verifier) {
+  const { seed, publicKey } = getED25519KeyPair();
+  const { scope, authorization_id } = await OAuthClient().getToken({
+    client_id: app_id,
+    code,
+    code_verifier: verifier,
+    ed25519: base64RawURLEncode(publicKey),
+  });
+  return MixinApi({
+    keystore: { app_id, scope, authorization_id, session_private_key: seed.toString('hex') },
+  });
+}
 ```
+
+如果服务端使用客户端密钥交换授权码，请在 `getToken` 中用 `client_secret` 替换 `code_verifier`，并将密钥仅保存在服务端。
 
 ## 贡献
 

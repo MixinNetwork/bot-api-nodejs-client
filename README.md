@@ -48,11 +48,19 @@ async function getMe() {
 }
 ```
 
-Every Mixin API request requires a keystore, including network queries and OAuth token exchange. `MixinApi({ keystore })` and individual clients require this argument; an Authorization header cannot replace it. Requests are signed automatically.
+`MixinApi({ keystore })` and authenticated clients such as `UserClient` sign requests automatically. You can use `NetworkClient`, `OAuthClient`, `ExternalClient`, and `CodeClient` without a keystore for public endpoints. Pass `{ keystore }` for endpoints that require authentication. The SDK replaces or removes any manually supplied `Authorization` header.
+
+```js
+const { NetworkClient } = require('@mixin.dev/mixin-node-sdk');
+
+NetworkClient().info().then(console.log).catch(console.error);
+```
 
 The SDK has removed the `request()` aliases. Use `client.httpRequest(config)` for generic HTTP requests on both `MixinApi` and standalone clients.
 
 The package no longer exports `buildClient`, `createAxiosClient`, `createRequestClient`, or their internal factory types. Use `MixinApi` or a standalone client such as `UserClient`.
+
+For binary data, pair `writeBytes()` with `readBytes()` (big-endian uint16 length) and `writeSlice()` with `readSlice()` (uint8 length, up to 128 bytes). Both readers return a `Buffer`. For fields with a one-byte length prefix, replace the old `readBytesBuffer()` with `readSlice()` and the old `readBytes()` with `readSlice().toString('hex')`.
 
 Pass `userAgent` in `requestConfig` to identify your application in HTTP requests. This option also works with individual clients and takes precedence over `requestConfig.headers['User-Agent']`. When omitted, the existing header behavior is preserved.
 
@@ -100,36 +108,30 @@ client.loop(handler, { signal: shutdown.signal }).catch(error => {
 - Send methods return promises. The SDK retries code 429, 5xx codes or statuses, and codes 7000 and 7001 after three seconds. Each retry keeps the message ID. For redelivery across connections, use an explicit message ID as in [the example](example/blaze.js).
 - **Migration** — `BlazeKeystoreClient` is an alias of `BlazeClient`. Pass a session keystore with `app_id`, `session_id` and `session_private_key`. Move `syncAck: true` from the client options to `syncAck: () => true` on the handler. Replace `stopLoop()` with an `AbortSignal` and `onError` with promise rejection handling. The signal passed to each handler is cancelled when the connection ends. The raw socket, low-level helpers and separate transfer and conversation callbacks have been removed.
 
-3. OAuth
+3. OAuth with PKCE
+
+Call `getChallenge()` once per login. Send `challenge` in the authorization request and store `verifier` in the login session. On redirect, pass the authorization code and the original `verifier` to `exchangeCode`. The exchange runs without a keystore. The returned client signs subsequent requests.
 
 ```js
-const { MixinApi, getED25519KeyPair, base64RawURLEncode } = require('@mixin.dev/mixin-node-sdk');
+const { MixinApi, OAuthClient, getChallenge, getED25519KeyPair, base64RawURLEncode } = require('@mixin.dev/mixin-node-sdk');
 
-const code = ''; // from OAuth url
-const app_id = ''; // app_id of your bot
-const client_secret = ''; // OAuth Client Secret of your bot
+const { challenge, verifier } = getChallenge();
 
-const { seed, publicKey } = getED25519KeyPair(); // Generate random seed and ed25519 key pairs
-
-// Sign the token exchange with the newly generated key before a session exists.
-let client = MixinApi({
-  keystore: { app_id, session_private_key: Buffer.from(seed).toString('hex') },
-});
-const { scope, authorization_id } = await client.oauth.getToken({
-  client_id: app_id,
-  code,
-  ed25519: base64RawURLEncode(publicKey),
-  client_secret,
-});
-const keystore = {
-  app_id,
-  scope,
-  authorization_id,
-  session_private_key: Buffer.from(seed).toString('hex'),
-};
-client = MixinApi({ keystore });
-const user = await client.user.profile();
+async function exchangeCode(app_id, code, verifier) {
+  const { seed, publicKey } = getED25519KeyPair();
+  const { scope, authorization_id } = await OAuthClient().getToken({
+    client_id: app_id,
+    code,
+    code_verifier: verifier,
+    ed25519: base64RawURLEncode(publicKey),
+  });
+  return MixinApi({
+    keystore: { app_id, scope, authorization_id, session_private_key: seed.toString('hex') },
+  });
+}
 ```
+
+For a server-side exchange using a client secret, replace `code_verifier` with `client_secret` in `getToken` and keep the secret on the server.
 
 ## Use the sdk in web browser
 
