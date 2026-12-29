@@ -329,10 +329,15 @@ export const buildSafeTransaction = (
   if (rs.length > SliceCountLimit) throw new Error(`too many outputs ${rs.length}`);
   if (references.length > ReferencesCountLimit) throw new Error(`too many references ${references.length}`);
   const normalizedReferences = references.map(r => hashParam(r).toLowerCase());
-  const amounts = rs.map(r => formatUnits(transactionUnits(r.amount), IntegerPrecision).toFixed());
+  // Ghost keys are tied to output indices, so a misplaced withdrawal cannot be reordered.
+  if (rs.some((r, i) => i > 0 && 'destination' in r)) throw new Error('only the first output can be a withdrawal');
+  const outputUnits = rs.map(r => transactionUnits(r.amount));
+  const totalOutput = outputUnits.reduce((sum, units) => sum.plus(units), BigNumber(0));
   checkStorageCapacity(extra);
 
   let asset = '';
+  let totalInput = BigNumber(0);
+  const seenInputs = new Set<string>();
   const inputs: Input[] = [];
   utxos.forEach(o => {
     if (!o.kernel_asset_id) throw new Error('missing kernel_asset_id in output');
@@ -341,17 +346,24 @@ export const buildSafeTransaction = (
     asset = inputAsset;
     const hash = hashParam(o.transaction_hash).toLowerCase();
     if (!Number.isInteger(o.output_index) || o.output_index < 0 || o.output_index > InputIndexLimit) throw new Error(`invalid input index ${o.output_index}`);
+    const outpoint = `${hash}:${o.output_index}`;
+    if (seenInputs.has(outpoint)) throw new Error(`duplicate input ${outpoint}`);
+    seenInputs.add(outpoint);
+    totalInput = totalInput.plus(transactionUnits(o.amount));
     inputs.push({ hash, index: o.output_index });
   });
+  if (!totalInput.eq(totalOutput)) throw new Error('transaction input and output amounts do not match');
 
+  const seenKeys = new Set<string>();
   const outputs: Output[] = [];
   for (let i = 0; i < rs.length; i++) {
     const r = rs[i];
+    const amount = formatUnits(outputUnits[i], IntegerPrecision).toFixed();
     if ('destination' in r) {
       if (!r.destination) throw new Error('invalid withdrawal destination');
       outputs.push({
         type: OutputTypeWithdrawalSubmit,
-        amount: amounts[i],
+        amount,
         withdrawal: {
           address: r.destination,
           tag: r.tag ?? '',
@@ -381,13 +393,15 @@ export const buildSafeTransaction = (
     if (!ed.checkPublicKey(Buffer.from(mask, 'hex'))) throw new Error('invalid ghost mask');
     const keys = ghost.keys.map((k, j) => {
       const key = hashParam(k).toLowerCase();
+      if (seenKeys.has(key)) throw new Error(`duplicate ghost key at output ${i}, index ${j}`);
       if (!ed.checkPublicKey(Buffer.from(key, 'hex'))) throw new Error(`invalid ghost key at index ${j}`);
+      seenKeys.add(key);
       return key;
     });
 
     outputs.push({
       type: OutputTypeScript,
-      amount: amounts[i],
+      amount,
       keys,
       mask,
       script: encodeScript(r.mixAddress.threshold),

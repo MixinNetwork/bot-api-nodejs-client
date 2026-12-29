@@ -25,7 +25,7 @@ const main = async () => {
   console.log('user spend_private_key', spend_private_key);
   await userClient.pin.updateTipPin('', spendPublicKey.toString('hex'), 1);
   console.log('tip pin updated');
-  await userClient.pin.verifyTipPin(spendPrivateKey);
+  await userClient.pin.verifyTipPin(spend_private_key);
   console.log('tip pin verified');
 
   const account = await userClient.safe.register(user.user_id, spend_private_key, spendPrivateKey);

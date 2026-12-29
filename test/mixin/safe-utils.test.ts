@@ -68,12 +68,12 @@ describe('safe transaction utilities', () => {
     const first = output('unspent', '0.300000001', 0);
     const recipient = buildSafeTransactionRecipient([userID], 1, '0.100000009');
     const withdrawal = { destination: 'address', amount: '0.200000009' };
-    const { utxos, change } = getUnspentOutputsForRecipients([first, output('unspent', '1', 1)], [recipient, withdrawal]);
+    const { utxos, change } = getUnspentOutputsForRecipients([first, output('unspent', '1', 1)], [withdrawal, recipient]);
 
     expect(utxos).toEqual([first]);
     expect(change.isZero()).toBe(true);
-    const tx = buildSafeTransaction(utxos, [recipient, withdrawal], [validGhost, undefined], Buffer.alloc(0));
-    expect(tx.outputs.map(o => o.amount)).toEqual(['0.1', '0.2']);
+    const tx = buildSafeTransaction(utxos, [withdrawal, recipient], [undefined, validGhost], Buffer.alloc(0));
+    expect(tx.outputs.map(o => o.amount)).toEqual(['0.2', '0.1']);
   });
 
   it('returns one base unit of change even above Number.MAX_SAFE_INTEGER base units', () => {
@@ -103,10 +103,16 @@ describe('safe transaction utilities', () => {
     const normal = buildSafeTransactionRecipient([userID], 1, '1');
     const withdrawal: SafeTransactionRecipient = { destination: 'external-address', tag: 'memo', amount: '0.5' };
 
-    const transaction = buildSafeTransaction([utxo], [normal, withdrawal], [validGhost, undefined], Buffer.from('memo'), ['dd'.repeat(32)]);
+    const transaction = buildSafeTransaction([utxo], [withdrawal, normal], [undefined, validGhost], Buffer.from('memo'), ['dd'.repeat(32)]);
 
     expect(transaction.inputs).toEqual([{ hash: utxo.transaction_hash, index: 1 }]);
     expect(transaction.outputs).toEqual([
+      {
+        type: OutputTypeWithdrawalSubmit,
+        amount: '0.5',
+        withdrawal: { address: 'external-address', tag: 'memo' },
+        keys: [],
+      },
       {
         type: OutputTypeScript,
         amount: '1',
@@ -114,14 +120,43 @@ describe('safe transaction utilities', () => {
         mask: validMask,
         script: 'fffe01',
       },
-      {
-        type: OutputTypeWithdrawalSubmit,
-        amount: '0.5',
-        withdrawal: { address: 'external-address', tag: 'memo' },
-        keys: [],
-      },
     ]);
     expect(transaction.references).toEqual(['dd'.repeat(32)]);
+  });
+
+  it('rejects misplaced or multiple withdrawals without reordering recipients', () => {
+    const input = output('unspent', '2', 0);
+    const normal = buildSafeTransactionRecipient([userID], 1, '1');
+    const withdrawal = { destination: 'address', amount: '1' };
+    const recipients = [normal, withdrawal];
+    expect(() => buildSafeTransaction([input], recipients, [validGhost, undefined], Buffer.alloc(0))).toThrow('only the first output');
+    expect(recipients).toEqual([normal, withdrawal]);
+    expect(() => buildSafeTransaction([input], [withdrawal, withdrawal], [], Buffer.alloc(0))).toThrow('only the first output');
+  });
+
+  it('identifies duplicate inputs by normalized transaction hash and output index', () => {
+    const first = { ...output('unspent', '1', 0), transaction_hash: 'ab'.repeat(32), output_id: 'first' };
+    const second = { ...first, transaction_hash: first.transaction_hash.toUpperCase(), output_id: 'second' };
+    const build = (other: SafeUtxoOutput) => buildSafeTransaction([first, other], [{ destination: 'address', amount: '2' }], [], Buffer.alloc(0));
+    expect(() => build(second)).toThrow('duplicate input');
+    expect(build({ ...second, output_index: 1 }).inputs).toHaveLength(2);
+  });
+
+  it('rejects an imbalance of one base unit even above Number.MAX_SAFE_INTEGER', () => {
+    const input = output('unspent', '90071992.54740993', 0);
+    for (const amount of ['90071992.54740992', '90071992.54740994']) {
+      expect(() => buildSafeTransaction([input], [{ destination: 'address', amount }], [], Buffer.alloc(0))).toThrow('amounts do not match');
+    }
+    expect(() => buildSafeTransaction([output('unspent', '0', 0)], [{ destination: 'address', amount: '1' }], [], Buffer.alloc(0))).toThrow('invalid transaction amount');
+  });
+
+  it('rejects duplicate ghost keys within and across outputs regardless of case', () => {
+    const input = output('unspent', '2', 0);
+    const single = buildSafeTransactionRecipient([userID], 1, '1');
+    const multi = buildSafeTransactionRecipient([userID, '965e5c6e-434c-3fa9-b780-c50f43cd955c'], 2, '2');
+    const duplicate = validKey1.toUpperCase();
+    expect(() => buildSafeTransaction([input], [multi], [{ mask: validMask, keys: [validKey1, duplicate] }], Buffer.alloc(0))).toThrow('duplicate ghost key');
+    expect(() => buildSafeTransaction([input], [single, single], [validGhost, { mask: validMask, keys: [duplicate] }], Buffer.alloc(0))).toThrow('duplicate ghost key');
   });
 
   it('enforces threshold bounds for UUID and mainnet recipients while supporting 64-of-1 storage outputs', () => {
@@ -169,11 +204,11 @@ describe('safe transaction utilities', () => {
   });
 
   it('round-trips a full safe transaction through encoding', () => {
-    const utxo = output('unspent', '1.5', 1);
+    const utxo = output('unspent', '1.00000001', 1);
     const normal = buildSafeTransactionRecipient([userID], 1, '1');
     const withdrawal: SafeTransactionRecipient = { destination: 'external-address', tag: 'memo', amount: '0.00000001' };
 
-    const transaction = buildSafeTransaction([utxo], [normal, withdrawal], [validGhost, undefined], Buffer.from('memo'), ['dd'.repeat(32)]);
+    const transaction = buildSafeTransaction([utxo], [withdrawal, normal], [undefined, validGhost], Buffer.from('memo'), ['dd'.repeat(32)]);
     const signatures = [{ 0: '11'.repeat(64) }];
     const raw = encodeSafeTransaction(transaction, signatures);
     const decoded = decodeSafeTransaction(raw);
@@ -181,9 +216,9 @@ describe('safe transaction utilities', () => {
     expect(decoded.version).toBe(transaction.version);
     expect(decoded.asset).toBe(transaction.asset);
     expect(decoded.inputs).toEqual(transaction.inputs);
-    expect(decoded.outputs[0]).toEqual(transaction.outputs[0]);
-    expect(decoded.outputs[1].withdrawal).toEqual({ address: 'external-address', tag: 'memo' });
-    expect(decoded.outputs[1].amount).toBe('0.00000001');
+    expect(decoded.outputs[0].withdrawal).toEqual({ address: 'external-address', tag: 'memo' });
+    expect(decoded.outputs[0].amount).toBe('0.00000001');
+    expect(decoded.outputs[1]).toEqual(transaction.outputs[1]);
     expect(decoded.references).toEqual(transaction.references);
     expect(Buffer.from(decoded.extra).toString()).toBe('memo');
     expect(decoded.signatureMap).toEqual(signatures);
@@ -274,7 +309,7 @@ describe('safe transaction utilities', () => {
     const normal = buildSafeTransactionRecipient([userID], 1, '0.9997');
     const storage = getRecipientForStorage(Buffer.alloc(1));
     const recipients = [normal, storage, { ...storage, amount: '0.0002' }];
-    const ghosts = [validGhost, validGhost, validGhost];
+    const ghosts = [validGhost, { mask: validMask, keys: [validKey2] }, { mask: validMask, keys: [testPublicKey(4)] }];
     const extra = Buffer.alloc(2 * ExtraSizeStorageStep);
 
     expect(buildSafeTransaction([input], recipients, ghosts, extra).extra).toEqual(extra);
@@ -282,10 +317,10 @@ describe('safe transaction utilities', () => {
     expect(() => buildSafeTransaction([output('unspent', '1', 0)], recipients, ghosts, extra)).toThrow('extra data is too long');
     const secondAddr = getMainnetAddressFromSeed(Buffer.alloc(64, 2));
     const multiRecipient = buildSafeTransactionRecipient([getMainnetAddressFromSeed(Buffer.alloc(64, 1)), secondAddr], 64, '0.0002');
-    const multiKey = { mask: validMask, keys: [validKey1, validKey2] };
-    expect(() => buildSafeTransaction([input], [normal, storage, multiRecipient], [validGhost, validGhost, multiKey], extra)).toThrow('extra data is too long');
+    const multiKey = { mask: validMask, keys: [testPublicKey(4), testPublicKey(5)] };
+    expect(() => buildSafeTransaction([input], [normal, storage, multiRecipient], [ghosts[0], ghosts[1], multiKey], extra)).toThrow('extra data is too long');
     const oversized = { ...storage, amount: '750000.00000001' };
-    expect(() => buildSafeTransaction([input], [oversized], [validGhost], extra)).toThrow('extra data is too long');
+    expect(() => buildSafeTransaction([{ ...input, amount: oversized.amount }], [oversized], [validGhost], extra)).toThrow('extra data is too long');
   });
 
   it('supports 32-byte seed, 64-byte expanded key, and canonical spend key in signSafeRegistration', () => {

@@ -9,6 +9,7 @@ import {
   InscriptionModeInstant,
   transferInscription,
 } from '../../src/client/utils/inscription';
+import { getMainnetAddressFromSeed } from '../../src/client/utils/address';
 import { newKeyFromSeed, publicFromPrivate } from '../../src/client/utils/ed25519';
 import { buildSafeTransactionRecipient, decodeSafeTransaction, getUnspentOutputsForRecipients } from '../../src/client/utils/safe';
 import { SafeKeystoreClient } from '../../src/client/safe';
@@ -161,11 +162,17 @@ describe('getInscriptionOutput', () => {
     const pages = [[inscriptionOutput(3), inscriptionOutput(2), inscriptionOutput(1)], [target]];
     const safeOutputs = vi.fn(async () => pages.shift() ?? []);
 
-    const found = await getInscriptionOutput({ safeOutputs } as unknown as InscriptionUtxoClient, 'dd'.repeat(32), { limit: 3 });
+    const found = await getInscriptionOutput({ safeOutputs } as unknown as InscriptionUtxoClient, 'DD'.repeat(32), { limit: 3 });
 
     expect(found).toEqual(target);
     expect(safeOutputs).toHaveBeenCalledTimes(2);
     expect(safeOutputs).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 1, state: 'unspent' }));
+  });
+
+  it('rejects malformed hashes before requesting outputs', async () => {
+    const safeOutputs = vi.fn();
+    await expect(getInscriptionOutput({ safeOutputs } as unknown as InscriptionUtxoClient, 'not-a-hash')).rejects.toThrow('invalid hash');
+    expect(safeOutputs).not.toHaveBeenCalled();
   });
 
   it('throws when the inscription is nowhere unspent', async () => {
@@ -209,12 +216,34 @@ describe('transferInscription', () => {
     };
   };
 
+  it('rejects unreachable XIN thresholds before looking up or signing an inscription', async () => {
+    const inscriptionHash = 'dd'.repeat(32);
+    const { client } = transferClient(inscriptionOutput(7, inscriptionHash));
+    const receivers = [getMainnetAddressFromSeed(Buffer.alloc(64, 1))];
+    await expect(transferInscription(client, { inscriptionHash, receivers, threshold: 2, spendPrivateKey })).rejects.toThrow('invalid threshold');
+    expect(client.safeOutputs).not.toHaveBeenCalled();
+    expect(client.ghostKey).not.toHaveBeenCalled();
+    expect(client.sendTransactions).not.toHaveBeenCalled();
+  });
+
+  it('matches a supplied inscription output case-insensitively and validates both hashes', async () => {
+    const utxo = inscriptionOutput(7, 'DD'.repeat(32));
+    const { client } = transferClient(utxo);
+    const params = { utxo, inscriptionHash: 'dd'.repeat(32), receivers: [userID], threshold: 1, spendPrivateKey, request_id };
+    await expect(transferInscription(client, params)).resolves.toHaveLength(1);
+    await expect(transferInscription(client, { ...params, inscriptionHash: '' })).rejects.toThrow('invalid hash');
+    await expect(transferInscription(client, { ...params, utxo: inscriptionOutput(7, 'bad') })).rejects.toThrow('invalid hash');
+    expect(client.safeOutputs).not.toHaveBeenCalled();
+    expect(client.ghostKey).toHaveBeenCalledOnce();
+    expect(utxo.inscription_hash).toBe('DD'.repeat(32));
+  });
+
   it('spends the whole inscription output to the recipient', async () => {
     const utxo = inscriptionOutput(7, 'dd'.repeat(32));
     const { client, sendTransactions } = transferClient(utxo);
 
     const results = await transferInscription(client, {
-      inscriptionHash: 'dd'.repeat(32),
+      inscriptionHash: 'DD'.repeat(32),
       receivers: [userID],
       threshold: 1,
       spendPrivateKey,

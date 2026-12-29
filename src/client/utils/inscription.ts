@@ -1,5 +1,6 @@
 import { v4 } from 'uuid';
 import type { GhostKey, InscriptionOperation, SafeOutputsRequest, SafeTransactionRecipient, SafeUtxoOutput, SequencerTransactionRequest, TransactionRequest } from '../types';
+import { hashParam } from './path';
 import { buildSafeTransaction, buildSafeTransactionRecipient, encodeSafeTransaction, signSafeTransaction } from './safe';
 
 export const InscriptionModeInstant = 1;
@@ -70,6 +71,7 @@ export interface InscriptionOutputRequest {
 }
 
 export const getInscriptionOutput = async (utxo: InscriptionUtxoClient, inscriptionHash: string, request: InscriptionOutputRequest = {}): Promise<SafeUtxoOutput> => {
+  const targetHash = hashParam(inscriptionHash).toLowerCase();
   const { members, threshold, limit = 500 } = request;
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
     throw new Error(`invalid limit: ${limit}`);
@@ -86,7 +88,7 @@ export const getInscriptionOutput = async (utxo: InscriptionUtxoClient, inscript
       limit,
     });
 
-    const found = outputs.find(o => o.inscription_hash === inscriptionHash);
+    const found = outputs.find(o => o.inscription_hash?.toLowerCase() === targetHash);
     if (found) return found;
 
     if (outputs.length < limit) break;
@@ -125,22 +127,27 @@ export type SafeTransferInscriptionRequest = Omit<TransferInscriptionParams, 'sp
  * entirely: inscriptions can't be split or merged, and no change is allowed.
  */
 export const transferInscription = async (utxo: InscriptionUtxoClient, params: TransferInscriptionParams): Promise<SequencerTransactionRequest[]> => {
+  const { threshold, inscriptionHash } = params;
+  const receivers = [...params.receivers];
+  // Inscription recipients must be able to satisfy the threshold even for XIN addresses.
+  if (!Number.isInteger(threshold) || threshold < 1 || threshold > receivers.length) throw new Error(`invalid threshold: ${threshold}`);
   let utxoOutput = params.utxo;
   if (!utxoOutput) {
-    if (!params.inscriptionHash) throw new Error('either utxo or inscriptionHash is required to transfer an inscription');
-    utxoOutput = await getInscriptionOutput(utxo, params.inscriptionHash, {
+    if (inscriptionHash === undefined) throw new Error('either utxo or inscriptionHash is required to transfer an inscription');
+    utxoOutput = await getInscriptionOutput(utxo, inscriptionHash, {
       members: params.members,
       threshold: params.ownershipThreshold,
     });
   }
 
   if (!utxoOutput.inscription_hash) throw new Error('the output does not carry an inscription');
-  if (params.inscriptionHash && utxoOutput.inscription_hash !== params.inscriptionHash) throw new Error('inscription hash mismatch');
+  const outputHash = hashParam(utxoOutput.inscription_hash).toLowerCase();
+  if (inscriptionHash !== undefined && outputHash !== hashParam(inscriptionHash).toLowerCase()) throw new Error('inscription hash mismatch');
   if (utxoOutput.state !== 'unspent') throw new Error(`the inscription output is ${utxoOutput.state}`);
 
   const request_id = params.request_id ?? v4();
   const extra = params.memo ? Buffer.from(params.memo, 'utf8') : Buffer.alloc(0);
-  const recipients = [buildSafeTransactionRecipient(params.receivers, params.threshold, utxoOutput.amount)];
+  const recipients = [buildSafeTransactionRecipient(receivers, threshold, utxoOutput.amount)];
 
   const ghosts = await utxo.ghostKey(recipients, request_id, params.spendPrivateKey);
   const tx = buildSafeTransaction([utxoOutput], recipients, ghosts, extra);
