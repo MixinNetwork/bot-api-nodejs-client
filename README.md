@@ -60,6 +60,8 @@ The SDK has removed the `request()` aliases. Use `client.httpRequest(config)` fo
 
 The package no longer exports `buildClient`, `createAxiosClient`, `createRequestClient`, or their internal factory types. Use `MixinApi` or a standalone client such as `UserClient`.
 
+For binary data, pair `writeBytes()` with `readBytes()` (big-endian uint16 length) and `writeSlice()` with `readSlice()` (uint8 length, up to 128 bytes). Both readers return a `Buffer`. For fields with a one-byte length prefix, replace the old `readBytesBuffer()` with `readSlice()` and the old `readBytes()` with `readSlice().toString('hex')`.
+
 Pass `userAgent` in `requestConfig` to identify your application in HTTP requests. This option also works with individual clients and takes precedence over `requestConfig.headers['User-Agent']`. When omitted, the existing header behavior is preserved.
 
 ```js

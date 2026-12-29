@@ -88,18 +88,18 @@ export const decodeNfoMemo = (hexMemo: string) => {
     nm.chain = decoder.readUUID();
     if (nm.chain !== DefaultChain) throw Error(`Invalid NFO memo chain: ${nm.chain}`);
 
-    nm.class = decoder.readBytes();
+    nm.class = decoder.readSlice().toString('hex');
     if (nm.class !== DefaultClass) throw Error(`Invalid NFO memo class: ${nm.class}`);
 
-    const collection = decoder.readBytesBuffer();
+    const collection = decoder.readSlice();
     if (collection.byteLength !== 16) throw Error(`Invalid NFO memo collection length: ${collection.byteLength}`);
     nm.collection = stringify(collection);
 
-    const token = decoder.readBytes();
+    const token = decoder.readSlice().toString('hex');
     nm.token = token ? BigInt(`0x${token}`).toString() : '0';
   }
 
-  nm.extra = decoder.readBytes();
+  nm.extra = decoder.readSlice().toString('hex');
   if (decoder.buf.length !== 0) throw Error(`Invalid NFO memo trailing bytes: ${decoder.buf.length}`);
   return nm;
 };

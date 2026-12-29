@@ -7,6 +7,56 @@ import { bigNumberToBytes, Encoder, integerToBytes, putUvarInt } from '../../src
 import { buildMultiSigsTransaction, encodeScript, getTotalBalanceFromOutputs } from '../../src/client/utils/multisigs';
 import { decodeSafeTransaction, encodeSafeTransaction } from '../../src/client/utils/safe';
 
+describe('length-prefixed buffers', () => {
+  it.each([0, 1, 255, 256, 65535])('round-trips %i bytes with a big-endian uint16 length', length => {
+    const payload = Buffer.alloc(length, 0xab);
+    const encoder = new Encoder(undefined);
+    encoder.writeBytes(payload);
+    expect(encoder.buf.readUInt16BE()).toBe(length);
+
+    const decoder = new Decoder(encoder.buf);
+    const bytes = decoder.readBytes();
+    expect(Buffer.isBuffer(bytes)).toBe(true);
+    expect(bytes.equals(payload)).toBe(true);
+    expect(decoder.buf).toHaveLength(0);
+  });
+
+  it.each([0, 1, 128])('round-trips a %i-byte slice with a uint8 length', length => {
+    const payload = Buffer.alloc(length, 0xff);
+    const encoder = new Encoder(undefined);
+    encoder.writeSlice(payload);
+    expect(encoder.buf[0]).toBe(length);
+
+    const decoder = new Decoder(encoder.buf);
+    expect(decoder.readSlice()).toEqual(payload);
+    expect(decoder.buf).toHaveLength(0);
+  });
+
+  it('reads adjacent fields without consuming the next prefix', () => {
+    const decoder = new Decoder(Buffer.from('00036162630200ff0000', 'hex'));
+    expect(decoder.readBytes()).toEqual(Buffer.from('abc'));
+    expect(decoder.readSlice()).toEqual(Buffer.from([0, 255]));
+    expect(decoder.readBytes()).toEqual(Buffer.alloc(0));
+    expect(decoder.buf).toHaveLength(0);
+  });
+
+  it('rejects lengths above the wire limits', () => {
+    const encoder = new Encoder(undefined);
+    expect(() => encoder.writeBytes(Buffer.alloc(65536))).toThrow('invalid integer');
+    expect(() => encoder.writeSlice(Buffer.alloc(129))).toThrow('slice too long');
+    expect(encoder.buf).toHaveLength(0);
+    expect(() => new Decoder(Buffer.alloc(130, 129)).readSlice()).toThrow('slice too long');
+  });
+
+  it.each(['00', '0002ff'])('rejects truncated bytes: %s', hex => {
+    expect(() => new Decoder(Buffer.from(hex, 'hex')).readBytes()).toThrow('unexpected end of buffer');
+  });
+
+  it.each(['', '02ff'])('rejects a truncated slice: %s', hex => {
+    expect(() => new Decoder(Buffer.from(hex, 'hex')).readSlice()).toThrow('unexpected end of buffer');
+  });
+});
+
 describe('transaction codec', () => {
   it('batches writes until the encoded bytes are read and reuses the result', () => {
     const encoder = new Encoder(undefined);
@@ -256,11 +306,8 @@ describe('transaction codec', () => {
     expect(decoder.buf).toHaveLength(0);
   });
 
-  it('validates fixed-width encoder inputs', () => {
-    const encoder = new Encoder(Buffer.alloc(0));
-
-    expect(() => encoder.writeInt(0x10000)).toThrow('invalid integer');
-    expect(() => encoder.writeSlice(Buffer.alloc(129))).toThrow('slice too long');
+  it('rejects integers above the uint16 limit', () => {
+    expect(() => new Encoder(undefined).writeInt(0x10000)).toThrow('invalid integer');
   });
 
   it.each(['writeInt', 'writeUint16', 'writeUint32'] as const)('%s rejects invalid integers instead of truncating them', method => {

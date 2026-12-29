@@ -58,6 +58,8 @@ SDK 已移除 `request()` 方法及其业务别名。`MixinApi` 和独立客户�
 
 SDK 不再导出 `buildClient`、`createAxiosClient`、`createRequestClient` 和相关内部工厂类型。请使用 `MixinApi` 或 `UserClient` 等独立客户端。
 
+读写二进制数据时，`writeBytes()` 与 `readBytes()` 使用大端 uint16 长度前缀，`writeSlice()` 与 `readSlice()` 使用 uint8 长度前缀，最多支持 128 字节。两个读取方法均返回 `Buffer`。读取单字节长度前缀的字段时，请将旧版 `readBytesBuffer()` 替换为 `readSlice()`，将旧版 `readBytes()` 替换为 `readSlice().toString('hex')`。
+
 在 `requestConfig` 中传入 `userAgent`，即可设置 HTTP 请求的 User-Agent。独立客户端也支持此选项，其优先级高于 `requestConfig.headers['User-Agent']`。未设置时保持现有请求头行为。
 
 ```js

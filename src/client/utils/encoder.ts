@@ -12,6 +12,11 @@ const CodecSliceCountLimit = 256;
 export const magic = Buffer.from([0x77, 0x77]);
 const empty = Buffer.from([0x00, 0x00]);
 
+// The slice format limits payloads to 128 bytes despite its uint8 length prefix.
+export const validateSliceLength = (length: number) => {
+  if (length > 128) throw new Error(`slice too long, length ${length}, maximum 128`);
+};
+
 const parseFixedHex = (value: string, bytes: number, label: string): Buffer => {
   if (typeof value !== 'string' || value.length !== bytes * 2 || !/^[0-9a-fA-F]+$/.test(value)) {
     throw new Error(`invalid ${label} ${value}`);
@@ -99,16 +104,16 @@ export class Encoder {
     this.chunks.push(Buffer.from(buf));
   }
 
+  /** Writes a buffer with a big-endian uint16 length for Decoder.readBytes(). */
   writeBytes(buf: Buffer) {
-    const len = buf.byteLength;
-    this.writeInt(len);
+    this.writeInt(buf.byteLength);
     this.write(buf);
   }
 
+  /** Writes up to 128 bytes with a uint8 length for Decoder.readSlice(). */
   writeSlice(buf: Buffer) {
-    const l = buf.length;
-    if (l > 128) throw new Error(`slice too long, length ${l}, maximum 128`);
-    this.write(Buffer.from([l]));
+    validateSliceLength(buf.length);
+    this.write(Buffer.from([buf.length]));
     this.write(buf);
   }
 
@@ -141,9 +146,7 @@ export class Encoder {
   }
 
   writeInteger(i: BigNumber) {
-    const b = bigNumberToBytes(i);
-    this.writeInt(b.byteLength);
-    this.write(b);
+    this.writeBytes(bigNumberToBytes(i));
   }
 
   writeAmount(amount: BigNumber.Value) {
@@ -171,13 +174,8 @@ export class Encoder {
       this.write(magic);
       this.write(parseFixedHex(d.chain, 32, 'deposit chain'));
 
-      const asset = Buffer.from(d.asset);
-      this.writeInt(asset.byteLength);
-      this.write(asset);
-
-      const tx = Buffer.from(d.transaction);
-      this.writeInt(tx.byteLength);
-      this.write(tx);
+      this.writeBytes(Buffer.from(d.asset));
+      this.writeBytes(Buffer.from(d.transaction));
 
       this.writeUint64(d.index);
       this.writeAmount(d.amount);
@@ -187,9 +185,7 @@ export class Encoder {
       this.write(empty);
     } else {
       this.write(magic);
-      const group = Buffer.from(m.group ?? '');
-      this.writeInt(group.byteLength);
-      this.write(group);
+      this.writeBytes(Buffer.from(m.group ?? ''));
 
       this.writeUint64(m.batch);
       this.writeAmount(m.amount);
@@ -217,9 +213,7 @@ export class Encoder {
     const mask = maskHex ? parseFixedHex(maskHex, 32, 'output mask') : Buffer.alloc(32, 0);
     this.write(mask);
 
-    const s = parseEvenHex(o.script || '', 'output script');
-    this.writeInt(s.byteLength);
-    this.write(s);
+    this.writeBytes(parseEvenHex(o.script || '', 'output script'));
 
     const w = o.withdrawal;
     if (!w) {
@@ -227,13 +221,8 @@ export class Encoder {
     } else {
       this.write(magic);
 
-      const addr = Buffer.from(w.address);
-      this.writeInt(addr.byteLength);
-      this.write(addr);
-
-      const tag = Buffer.from(w.tag);
-      this.writeInt(tag.byteLength);
-      this.write(tag);
+      this.writeBytes(Buffer.from(w.address));
+      this.writeBytes(Buffer.from(w.tag));
     }
   }
 
@@ -278,8 +267,7 @@ export class Encoder {
       masks[(m / 8) | 0] ^= 1 << ((m % 8) | 0);
     });
     this.write(Buffer.from([AggregatedSignatureOrdinaryMask]));
-    this.writeInt(masks.length);
-    this.write(masks);
+    this.writeBytes(masks);
   }
 
   encodeSignature(sm: { [key: number]: string }) {
