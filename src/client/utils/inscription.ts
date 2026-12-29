@@ -1,17 +1,5 @@
 import { v4 } from 'uuid';
-import type {
-  GhostKey,
-  InscriptionDeploy,
-  InscriptionDistribute,
-  InscriptionInscribe,
-  InscriptionOccupy,
-  InscriptionOperation,
-  SafeOutputsRequest,
-  SafeTransactionRecipient,
-  SafeUtxoOutput,
-  SequencerTransactionRequest,
-  TransactionRequest,
-} from '../types';
+import type { GhostKey, InscriptionOperation, SafeOutputsRequest, SafeTransactionRecipient, SafeUtxoOutput, SequencerTransactionRequest, TransactionRequest } from '../types';
 import { buildSafeTransaction, buildSafeTransactionRecipient, encodeSafeTransaction, signSafeTransaction } from './safe';
 
 export const InscriptionModeInstant = 1;
@@ -25,6 +13,33 @@ export interface InscriptionUtxoClient {
 }
 
 export const buildInscriptionOperationExtra = (operation: InscriptionOperation): Buffer => Buffer.from(JSON.stringify(operation), 'utf8');
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isSequence = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+const isInscriptionOperation = (op: unknown): op is InscriptionOperation => {
+  if (!isRecord(op)) return false;
+  if (op.operation === 'inscribe') {
+    return typeof op.recipient === 'string' && (op.content === undefined || typeof op.content === 'string');
+  }
+  if (op.operation === 'occupy') return isSequence(op.sequence);
+  // The Go SDK uses "distribute" as both the field name and its value.
+  if (op.distribute === 'distribute') return isSequence(op.sequence);
+
+  const { treasury } = op;
+  return (
+    op.version === 1 &&
+    (op.mode === InscriptionModeInstant || op.mode === InscriptionModeDone) &&
+    typeof op.supply === 'string' &&
+    typeof op.unit === 'string' &&
+    typeof op.symbol === 'string' &&
+    typeof op.name === 'string' &&
+    typeof op.icon === 'string' &&
+    (op.checksum === undefined || typeof op.checksum === 'string') &&
+    (treasury === undefined || (isRecord(treasury) && typeof treasury.ratio === 'string' && typeof treasury.recipient === 'string'))
+  );
+};
 
 export const decodeInscriptionOperationExtra = (extra: Buffer | string): InscriptionOperation => {
   let data: Buffer;
@@ -44,12 +59,8 @@ export const decodeInscriptionOperationExtra = (extra: Buffer | string): Inscrip
   }
   if (!operation || typeof operation !== 'object') throw new Error('invalid inscription operation extra');
 
-  const op = operation as Record<string, unknown>;
-  if (op.operation === 'inscribe' && typeof op.recipient === 'string') return operation as InscriptionInscribe;
-  if (op.distribute === 'distribute' && Number.isInteger(op.sequence) && (op.sequence as number) >= 0) return operation as InscriptionDistribute;
-  if (op.operation === 'occupy' && Number.isInteger(op.sequence) && (op.sequence as number) >= 0) return operation as InscriptionOccupy;
-  if (op.version === 1 && (op.mode === InscriptionModeInstant || op.mode === InscriptionModeDone)) return operation as InscriptionDeploy;
-  throw new Error('unknown inscription operation');
+  if (!isInscriptionOperation(operation)) throw new Error('unknown inscription operation');
+  return operation;
 };
 
 export interface InscriptionOutputRequest {

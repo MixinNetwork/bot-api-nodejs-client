@@ -8,6 +8,46 @@ import { buildMultiSigsTransaction, encodeScript, getTotalBalanceFromOutputs } f
 import { decodeSafeTransaction, encodeSafeTransaction } from '../../src/client/utils/safe';
 
 describe('transaction codec', () => {
+  it('batches writes until the encoded bytes are read and reuses the result', () => {
+    const encoder = new Encoder(undefined);
+    const concat = vi.spyOn(Buffer, 'concat');
+    try {
+      for (let i = 0; i < 256; i++) encoder.writeUint16(i);
+      encoder.writeUUID('12345678-1234-4567-89ab-123456789abc');
+      expect(concat).not.toHaveBeenCalled();
+      const result = encoder.buffer();
+      expect(encoder.buf).toBe(result);
+      expect(encoder.hex()).toBe(result.toString('hex'));
+      expect(concat).toHaveBeenCalledOnce();
+      expect(result.length).toBe(512 + 16);
+      expect(result.subarray(510).toString('hex')).toBe('00ff123456781234456789ab123456789abc');
+    } finally {
+      concat.mockRestore();
+    }
+  });
+
+  it('preserves mutable buf access and snapshots inputs and prior outputs on write', () => {
+    const prefix = Buffer.from([1]);
+    const encoder = new Encoder(prefix);
+    expect(encoder.buf).toBe(prefix);
+    const input = Buffer.from([2]);
+    encoder.write(input);
+    prefix[0] = 0;
+    input[0] = 0;
+    expect(encoder.hex()).toBe('0102');
+
+    const previous = encoder.buf;
+    previous[0] = 3;
+    encoder.write(Buffer.from([4]));
+    previous[0] = 0;
+    expect(encoder.hex()).toBe('030204');
+
+    encoder.writeUint16(5);
+    encoder.buf = Buffer.from([6]);
+    encoder.writeUint16(7);
+    expect(encoder.hex()).toBe('060007');
+  });
+
   it('accepts a numeric deposit amount and decodes it as a string', () => {
     const input: Input = {
       hash: '11'.repeat(32),

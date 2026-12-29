@@ -147,6 +147,35 @@ describe('API clients', () => {
     }
   });
 
+  it('streams Web ReadableStream attachments through the Axios fetch adapter', async () => {
+    const upload_url = 'https://upload.example.test/object';
+    const post = vi.fn().mockResolvedValue({ attachment_id: id, upload_url });
+    const fetch = vi.fn(async (input: Request | URL | string) => {
+      const request = new Request(input);
+      expect(request.method).toBe('PUT');
+      expect(request.url).toBe(upload_url);
+      expect(request.headers.get('Content-Type')).toBe('image/png');
+      expect(Buffer.from(await request.arrayBuffer())).toEqual(Buffer.from([1, 2, 3]));
+      return new Response(null, { status: 200 });
+    });
+    const uploadClient = axios.create({ env: { fetch }, adapter: vi.fn().mockRejectedValue(new Error('unexpected adapter')) });
+    const createSpy = vi.spyOn(axios, 'create').mockReturnValue(uploadClient);
+    try {
+      const client = AttachmentKeystoreClient({ post } as unknown as AxiosInstance);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2]));
+          controller.enqueue(new Uint8Array([3]));
+          controller.close();
+        },
+      });
+      await expect(client.upload(stream, { contentType: 'image/png' })).resolves.toMatchObject({ attachment_id: id });
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
   it('validates receiverID and supports migrating another owned app in AppKeystoreClient.migrate', async () => {
     const post = vi.fn().mockResolvedValue({});
     const client = AppKeystoreClient({ post } as unknown as AxiosInstance, keystore);

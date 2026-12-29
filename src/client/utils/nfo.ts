@@ -24,9 +24,8 @@ const tokenToBytes = (token: string | number | bigint) => {
 
 /** Use a decimal string or bigint for token IDs above Number.MAX_SAFE_INTEGER. */
 export function buildTokenId(collection_id: string, token: string | number | bigint): string {
-  const tokenStr = tokenToBytes(token).toString('hex');
-  const msg = DefaultChain.replaceAll('-', '') + DefaultClass + collection_id.replaceAll('-', '') + tokenStr;
-  const res = md5(Buffer.from(msg, 'hex'));
+  const msg = Buffer.concat([UUIDParse(DefaultChain), Buffer.from(DefaultClass, 'hex'), UUIDParse(collection_id), tokenToBytes(token)]);
+  const res = md5(msg);
   const bytes = Buffer.from(res, 'hex');
   bytes[6] = (bytes[6] & 0x0f) | 0x30;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;

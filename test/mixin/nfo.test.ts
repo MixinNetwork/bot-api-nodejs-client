@@ -81,6 +81,15 @@ describe('Tests for nfo', () => {
     expect(() => buildTokenId(collection, token as any)).toThrow('invalid token');
   });
 
+  test.each(['', 'not-a-uuid', '3552d116-b29d-4d72-9b24-3ca3b2e0f9cz', '3552d116-b29d-4d72-9b24-3ca3b2e0f9c2ff'])('rejects invalid collection UUIDs: %s', collection => {
+    expect(() => buildTokenId(collection, 1)).toThrow('Invalid UUID');
+  });
+
+  test('accepts uppercase collection UUIDs without changing the token ID', () => {
+    const collection = '3552d116-b29d-4d72-9b24-3ca3b2e0f9c2';
+    expect(buildTokenId(collection.toUpperCase(), 1)).toBe(buildTokenId(collection, 1));
+  });
+
   test('rejects an undefined token ID', () => {
     const collection = '3552d116-b29d-4d72-9b24-3ca3b2e0f9c2';
 

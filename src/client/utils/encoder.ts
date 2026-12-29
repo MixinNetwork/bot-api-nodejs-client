@@ -65,13 +65,24 @@ export const putUvarInt = (x: number) => {
 };
 
 export class Encoder {
-  buf: Buffer;
+  private chunks: Buffer[] = [];
+  private output: Buffer;
 
   constructor(buf: Buffer | undefined) {
-    this.buf = Buffer.from('');
-    if (buf) {
-      this.buf = buf;
+    this.output = buf ?? Buffer.alloc(0);
+  }
+
+  get buf(): Buffer {
+    if (this.chunks.length) {
+      this.output = Buffer.concat(this.chunks);
+      this.chunks = [];
     }
+    return this.output;
+  }
+
+  set buf(buf: Buffer) {
+    this.output = buf;
+    this.chunks = [];
   }
 
   buffer() {
@@ -83,7 +94,9 @@ export class Encoder {
   }
 
   write(buf: Buffer) {
-    this.buf = Buffer.concat([this.buf, buf]);
+    // A caller may still hold the last output or reuse the input after writing.
+    if (!this.chunks.length && this.output.length) this.chunks.push(Buffer.from(this.output));
+    this.chunks.push(Buffer.from(buf));
   }
 
   writeBytes(buf: Buffer) {
@@ -137,12 +150,8 @@ export class Encoder {
     this.writeInteger(parseInteger(amount));
   }
 
-  // TODO convert array like to array
   writeUUID(id: string) {
-    const uuid: any = parse(id);
-    for (let i = 0; i < uuid.length; i += 1) {
-      this.write(Buffer.from([uuid[i]]));
-    }
+    this.write(Buffer.from(parse(id)));
   }
 
   encodeInput(input: Input) {

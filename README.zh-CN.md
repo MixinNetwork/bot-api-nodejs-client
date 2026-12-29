@@ -46,7 +46,13 @@ async function getMe() {
 }
 ```
 
-所有 Mixin API 请求（包括网络查询和 OAuth token 交换）都必须传入 keystore。`MixinApi({ keystore })` 和独立客户端均要求该参数，Authorization 请求头不能代替 keystore。SDK 会自动签名请求。
+`MixinApi({ keystore })` 和需要认证的独立客户端（如 `UserClient`）使用 keystore 自动签名。`NetworkClient`、`OAuthClient`、`ExternalClient` 和 `CodeClient` 可省略 keystore，直接调用公开接口。需要认证的接口仍需传入 `{ keystore }`。SDK 会覆盖或移除手动设置的 `Authorization` 请求头。
+
+```js
+const { NetworkClient } = require('@mixin.dev/mixin-node-sdk');
+
+NetworkClient().info().then(console.log).catch(console.error);
+```
 
 SDK 已移除 `request()` 方法及其业务别名。`MixinApi` 和独立客户端的通用 HTTP 请求统一使用 `client.httpRequest(config)`。
 
@@ -86,36 +92,30 @@ client.loop({
 });
 ```
 
-3. OAuth 授权
+3. 使用 PKCE 进行 OAuth 授权
+
+每次发起授权时调用一次 `getChallenge()`。将 `challenge` 随授权请求发送，把 `verifier` 保存在本次登录的会话中。收到回调后，将授权码和原来的 `verifier` 传给 `exchangeCode`。交换授权码时无需 keystore，后续请求使用返回的客户端签名。
 
 ```js
-const { MixinApi, getED25519KeyPair, base64RawURLEncode } = require('@mixin.dev/mixin-node-sdk');
+const { MixinApi, OAuthClient, getChallenge, getED25519KeyPair, base64RawURLEncode } = require('@mixin.dev/mixin-node-sdk');
 
-const code = ''; // from OAuth url
-const app_id = ''; // app_id of your bot
-const client_secret = ''; // OAuth Client Secret of your bot
+const { challenge, verifier } = getChallenge();
 
-const { seed, publicKey } = getED25519KeyPair(); // Generate random seed and ed25519 key pairs
-
-// 登录前使用刚生成的私钥为 token 交换请求签名，此时还没有 session。
-let client = MixinApi({
-  keystore: { app_id, session_private_key: Buffer.from(seed).toString('hex') },
-});
-const { scope, authorization_id } = await client.oauth.getToken({
-  client_id: app_id,
-  code,
-  ed25519: base64RawURLEncode(publicKey),
-  client_secret,
-});
-const keystore = {
-  app_id,
-  scope,
-  authorization_id,
-  session_private_key: Buffer.from(seed).toString('hex'),
-};
-client = MixinApi({ keystore });
-const user = await client.user.profile();
+async function exchangeCode(app_id, code, verifier) {
+  const { seed, publicKey } = getED25519KeyPair();
+  const { scope, authorization_id } = await OAuthClient().getToken({
+    client_id: app_id,
+    code,
+    code_verifier: verifier,
+    ed25519: base64RawURLEncode(publicKey),
+  });
+  return MixinApi({
+    keystore: { app_id, scope, authorization_id, session_private_key: seed.toString('hex') },
+  });
+}
 ```
+
+如果服务端使用客户端密钥交换授权码，请在 `getToken` 中用 `client_secret` 替换 `code_verifier`，并将密钥仅保存在服务端。
 
 ## 贡献
 

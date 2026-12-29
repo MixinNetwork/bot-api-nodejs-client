@@ -74,6 +74,43 @@ describe('inscription operation extras', () => {
     expect(decodeInscriptionOperationExtra(buildInscriptionOperationExtra(occupy))).toEqual(occupy);
   });
 
+  const deployWithTreasury = {
+    version: 1,
+    mode: InscriptionModeDone,
+    supply: '100',
+    unit: '1',
+    symbol: 'TEST',
+    name: 'Test',
+    icon: 'image/png;base64,AA==',
+    checksum: 'AA==',
+    treasury: { ratio: '0.1', recipient: 'MIX...' },
+  } as const;
+
+  it('preserves deploy options and the maximum safe sequence', () => {
+    const occupy = { operation: 'occupy', sequence: Number.MAX_SAFE_INTEGER } as const;
+    expect(decodeInscriptionOperationExtra(buildInscriptionOperationExtra(deployWithTreasury))).toEqual(deployWithTreasury);
+    expect(decodeInscriptionOperationExtra(buildInscriptionOperationExtra(occupy))).toEqual(occupy);
+  });
+
+  it.each([
+    { version: 1, mode: 1 },
+    { ...deployWithTreasury, unit: 1 },
+    { ...deployWithTreasury, supply: null },
+    { ...deployWithTreasury, name: undefined },
+    { ...deployWithTreasury, icon: [] },
+    { ...deployWithTreasury, symbol: false },
+    { ...deployWithTreasury, checksum: 123 },
+    { ...deployWithTreasury, treasury: null },
+    { ...deployWithTreasury, treasury: { ratio: 0.1, recipient: 'MIX...' } },
+    { ...deployWithTreasury, treasury: { ratio: '0.1' } },
+    { operation: 'inscribe', recipient: 'MIX...', content: 123 },
+    { operation: 'occupy', sequence: Number.MAX_SAFE_INTEGER + 1 },
+    { distribute: 'distribute', sequence: Number.MAX_SAFE_INTEGER + 1 },
+    { distribute: 'distribute', sequence: 1.5 },
+  ])('rejects malformed inscription fields in %j', operation => {
+    expect(() => decodeInscriptionOperationExtra(Buffer.from(JSON.stringify(operation)))).toThrow('unknown inscription operation');
+  });
+
   it('rejects invalid or unknown operation extras', () => {
     expect(() => decodeInscriptionOperationExtra('00ff')).toThrow('invalid inscription operation extra');
     expect(() => decodeInscriptionOperationExtra(Buffer.from('"text"'))).toThrow('invalid inscription operation extra');

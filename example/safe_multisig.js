@@ -13,10 +13,10 @@ const keystore = require('../keystore.json'); // keystore from your bot
 const safePrivateKey = '';
 
 // multisigs
-const members = [keystore.client_id, '7766b24c-1a03-4c3a-83a3-b4358266875d'];
+const members = [keystore.app_id, '7766b24c-1a03-4c3a-83a3-b4358266875d'];
 const threshold = 1;
 // destination
-const recipients = [buildSafeTransactionRecipient([keystore.client_id], 1, '0.0001')];
+const recipients = [buildSafeTransactionRecipient([keystore.app_id], 1, '0.0001')];
 
 const main = async () => {
   const client = MixinApi({ keystore });
@@ -59,7 +59,7 @@ const main = async () => {
   console.log(unlock);
 
   // you can continue to sign this unlocked multisig tx
-  const index = outputs[0].receivers.sort().findIndex(u => u === keystore.client_id);
+  const index = outputs[0].receivers.sort().findIndex(u => u === keystore.app_id);
   // sign safe multisigs with the private key registerd to safe
   const signedRaw = signSafeTransaction(tx, multisig[0].views, safePrivateKey, index);
   multisig = await client.multisig.signSafeMultisigs(request_id, signedRaw);
@@ -71,10 +71,10 @@ const main = async () => {
 
 const otherSign = async id => {
   const keystore = {
-    client_id: '',
+    app_id: '',
     session_id: '',
-    pin_token: '',
-    private_key: '',
+    server_public_key: '',
+    session_private_key: '',
   };
   const privateKey = '';
 
@@ -82,7 +82,7 @@ const otherSign = async id => {
   let multisig = await client.multisig.fetchSafeMultisigs(id);
   const tx = decodeSafeTransaction(multisig.raw_transaction);
 
-  const index = multisig.senders.sort().findIndex(u => u === keystore.client_id);
+  const index = multisig.senders.sort().findIndex(u => u === keystore.app_id);
   // sign safe multisigs with the private key registerd to safe
   const signedRaw = signSafeTransaction(tx, multisig.views, privateKey, index);
   multisig = await client.multisig.signSafeMultisigs(id, signedRaw);

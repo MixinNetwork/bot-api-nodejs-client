@@ -20,6 +20,8 @@ export const AttachmentKeystoreClient = (axiosInstance: AxiosInstance) => {
     axios.create()({
       url: uploadURL,
       method: 'PUT',
+      // Axios's Node HTTP adapter only accepts Node streams. Fetch can stream Web bodies directly.
+      ...(typeof ReadableStream !== 'undefined' && file instanceof ReadableStream ? { adapter: 'fetch' } : {}),
       data: uploadBody(file),
       headers: {
         'x-amz-acl': 'public-read',
