@@ -62,29 +62,41 @@ const client = MixinApi({ keystore, requestConfig: { userAgent: 'my-app/1.0' } }
 
 2. 使用 Mixin 的消息功能
 
-Blaze 在 WebSocket 握手时默认发送的 User-Agent 为 `mixin-node-sdk/<version>`。在 Blaze 配置中设置 `userAgent` 可覆盖默认值，自动重连时也会沿用该设置。
+每次调用 `loop()` 建立一条签名 WebSocket 连接，订阅待收消息成功后才发送业务请求。请等待返回的 Promise 或捕获异常。断线后由应用决定是否再次调用 `loop()`。握手默认使用 `mixin-node-sdk/<version>` 作为 User-Agent。
 
 ```js
-const { BlazeKeystoreClient } = require('@mixin.dev/mixin-node-sdk/blaze');
+const { BlazeClient } = require('@mixin.dev/mixin-node-sdk/blaze');
+const keystore = require('./keystore.json');
 
-const keystore = {
-  app_id: '',
-  session_id: '',
-  server_public_key: '',
-  session_private_key: '',
-};
-const config = {
-  syncAck: true,
-  userAgent: 'my-app/1.0',
-};
+const client = BlazeClient(keystore, { userAgent: 'my-bot/1.0' });
+const shutdown = new AbortController();
+process.once('SIGINT', () => shutdown.abort());
 
-const client = BlazeKeystoreClient(keystore, config);
-client.loop({
-  onMessage(msg) {
-    console.log(msg);
+const handler = {
+  syncAck: () => true,
+  async onMessage(msg, signal, userId) {
+    if (msg.category === 'PLAIN_TEXT' && msg.user_id !== userId) {
+      await client.sendPlainText(msg, 'received', { signal });
+    }
   },
+  onAckReceipt(msg) {
+    console.log(msg.message_id, msg.status);
+  },
+};
+
+client.loop(handler, { signal: shutdown.signal }).catch(error => {
+  if (error === shutdown.signal.reason) return;
+  console.error(error);
+  process.exitCode = 1;
 });
 ```
+
+- 每个 `loop()` 按顺序执行回调。回执交给 `onAckReceipt`，其余消息（包括转账、会话更新）统一交给 `onMessage`。每次 `onMessage` 成功返回后，Blaze 调用监听器可选的 `syncAck()`。只有它返回 `true` 时才发送 `READ`，并等到服务端确认后再处理下一条。
+- `client.setDialOptions(options)` 只影响后续握手。调用 `client.setDialOptions()` 恢复默认配置。
+- 同一客户端的各次 `loop()` 共用收发队列和事务表，重启后会继续分发已入队的消息。独立于连接的发送请求最多等待 3 秒交给已订阅的连接，随后最多等待 3 秒接收响应。断线本身不会触发重发。
+- 请将回调的 `signal` 传给异步操作，以便在连接关闭时及时结束回调。取消发送会停止等待，已交给 WebSocket 的消息仍可能送达。
+- 发送方法均返回 Promise。遇到错误码 429、7000、7001，或错误码和状态码中任一为 5xx 时，SDK 等待 3 秒后重试，并沿用原消息 ID。跨连接重复投递时，可按[示例](example/blaze.js)显式指定固定的回复 ID。
+- **迁移说明**　`BlazeKeystoreClient` 是 `BlazeClient` 的别名。请传入包含 `app_id`、`session_id`、`session_private_key` 的会话凭据。将客户端配置中的 `syncAck: true` 改为监听器上的 `syncAck: () => true`。使用 `AbortSignal` 替代 `stopLoop()`，通过捕获 Promise 异常替代 `onError`。连接结束时，传给回调的信号会被取消。已移除原始连接访问、底层辅助函数和转账、会话专用回调。
 
 3. OAuth 授权
 
