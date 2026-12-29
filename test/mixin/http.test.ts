@@ -108,18 +108,21 @@ describe('HTTP client', () => {
     expect(ids[0]).not.toBe(ids[1]);
   });
 
-  it.each([null as unknown as Keystore, {} as Keystore, { ...keystore, session_private_key: '01' }, { ...keystore, session_id: 'invalid' }])(
-    'rejects invalid credentials before sending a request',
-    async credentials => {
-      const adapter = vi.fn();
-      const errorMap = vi.fn();
-      const client = http(credentials, { retry: 0, errorMap, adapter } as Parameters<typeof http>[1]);
+  it.each([
+    null as unknown as Keystore,
+    {} as Keystore,
+    { ...keystore, session_private_key: '01' },
+    { ...keystore, session_private_key: '01'.repeat(64) },
+    { ...keystore, session_id: 'invalid' },
+  ])('rejects invalid credentials before sending a request', async credentials => {
+    const adapter = vi.fn();
+    const errorMap = vi.fn();
+    const client = http(credentials, { retry: 0, errorMap, adapter } as Parameters<typeof http>[1]);
 
-      await expect(client.get('/network')).rejects.toThrow('Invalid keystore');
-      expect(adapter).not.toHaveBeenCalled();
-      expect(errorMap).toHaveBeenCalledOnce();
-    },
-  );
+    await expect(client.get('/network')).rejects.toThrow('Invalid keystore');
+    expect(adapter).not.toHaveBeenCalled();
+    expect(errorMap).toHaveBeenCalledOnce();
+  });
 
   it('sends unsigned requests without Authorization when keystore is omitted', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => response(config, { data: { ok: true } }));

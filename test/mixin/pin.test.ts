@@ -84,18 +84,26 @@ describe('PIN & TIP utilities and clients', () => {
     expect(() => signTipBody('short', Buffer.from('msg'))).toThrow('invalid tip pin');
   });
 
-  it('supports pin_token_base64 fallback and 64-byte expanded session private key', () => {
+  it('supports pin_token_base64 fallback with a 32-byte session seed', () => {
     const montPub = Buffer.from(ed.edwardsToMontgomery(Buffer.from(keystore.server_public_key, 'hex')));
-    const sessionPub = Buffer.from(ed25519.getPublicKey(Buffer.from(keystore.session_private_key, 'hex'))).toString('hex');
     const networkUserKeystore: NetworkUserKeystore & { server_public_key?: string } = {
       app_id: keystore.app_id,
       session_id: keystore.session_id,
-      session_private_key: keystore.session_private_key + sessionPub,
+      session_private_key: keystore.session_private_key,
       pin_token_base64: base64RawURLEncode(montPub),
       server_public_key: '',
     };
 
     expect(sharedEd25519Key(networkUserKeystore)).toEqual(sharedEd25519Key(keystore));
+  });
+
+  it('rejects expanded session keys before encrypting or sending the PIN', () => {
+    const sessionPub = Buffer.from(ed25519.getPublicKey(Buffer.from(keystore.session_private_key, 'hex'))).toString('hex');
+    const expanded = { ...keystore, session_private_key: keystore.session_private_key + sessionPub };
+    const post = vi.fn();
+    const client = PinKeystoreClient({ post } as unknown as AxiosInstance, expanded);
+    expect(() => client.verify('123456')).toThrow('invalid session private key');
+    expect(post).not.toHaveBeenCalled();
   });
 
   // Ported from bot-api-go-client/core_regression_test.go (TestTIPBodies)

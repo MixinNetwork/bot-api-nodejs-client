@@ -1,7 +1,7 @@
 import { cbc } from '@noble/ciphers/aes.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { numberToBytesLE } from '@noble/curves/utils.js';
-import axios, { type AxiosInstance } from 'axios';
+import axios, { type AxiosAdapter, type AxiosInstance } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { AppKeystoreClient } from '../../src/client/app';
 import { AttachmentKeystoreClient } from '../../src/client/attachment';
@@ -125,6 +125,23 @@ describe('API clients', () => {
           }),
         }),
       );
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  it('uploads only the selected Uint8Array bytes after Axios transforms the request', async () => {
+    const post = vi.fn().mockResolvedValue({ attachment_id: id, upload_url: 'https://upload.example.test/object' });
+    const adapter = vi.fn<AxiosAdapter>(async config => ({ config, data: null, status: 200, statusText: 'OK', headers: {} }));
+    const uploadClient = axios.create({ adapter });
+    const createSpy = vi.spyOn(axios, 'create').mockReturnValue(uploadClient);
+    try {
+      const client = AttachmentKeystoreClient({ post } as unknown as AxiosInstance);
+      const bytes = new Uint8Array([10, 20, 30, 40]);
+      await client.upload(bytes.subarray(1, 3));
+      await client.upload(bytes.subarray(2, 2));
+      expect(Buffer.from(adapter.mock.calls[0][0].data)).toEqual(Buffer.from([20, 30]));
+      expect(Buffer.from(adapter.mock.calls[1][0].data)).toHaveLength(0);
     } finally {
       createSpy.mockRestore();
     }

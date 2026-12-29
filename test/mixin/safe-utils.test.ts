@@ -339,6 +339,21 @@ describe('safe transaction utilities', () => {
     expect(() => signSafeTransaction(tx, [view], seed.toString('hex'), -1)).toThrow('invalid signer index');
   });
 
+  it('preserves the aggregate when signing a decoded transaction and rejects mixed input signatures', () => {
+    const recipient = buildSafeTransactionRecipient([userID], 1, '1');
+    const tx = buildSafeTransaction([output('unspent', '1', 0)], [recipient], [validGhost], Buffer.from('agg'));
+    const views = ['01'.repeat(32)];
+    const seed = '07'.repeat(32);
+    const raw = encodeSafeTransaction({ ...tx, aggregatedSignature: { signature: 'cd'.repeat(64), signers: [0] } });
+    const decoded = decodeSafeTransaction(raw);
+
+    expect(signSafeTransaction(decoded, views, seed)).toBe(raw);
+    expect(decoded.signatureMap).toEqual([]);
+    expect(encodeSafeTransaction(decoded, [])).toBe(encodeSafeTransaction(tx));
+    const mixed = { ...decoded, signatureMap: [{ 0: 'ef'.repeat(64) }] };
+    expect(() => signSafeTransaction(mixed, views, seed)).toThrow('invalid signatures map');
+  });
+
   it('encodes returnTo and rejects ambiguous or empty payment destinations in buildMixinOneSafePaymentUri', () => {
     const returnTo = 'https://example.com/callback?order=123&status=ok';
     const uri = buildMixinOneSafePaymentUri({ uuid: userID, returnTo, trace: userID });

@@ -136,14 +136,17 @@ export const transferInscription = async (utxo: InscriptionUtxoClient, params: T
   const raw = encodeSafeTransaction(tx);
 
   const verified = await utxo.verifyTransaction([{ raw, request_id }]);
-  if (!Array.isArray(verified) || verified.length !== 1 || !verified[0]?.views || verified[0].views.length !== tx.inputs.length) {
-    throw new Error('invalid views to sign the inscription transaction');
+  if (!Array.isArray(verified) || verified.length !== 1 || !verified[0]) {
+    throw new Error('invalid verification response');
   }
-  if (verified[0].request_id && verified[0].request_id !== request_id) {
+  if (verified[0].request_id !== request_id) {
     throw new Error(`unexpected verification request ID ${verified[0].request_id}`);
   }
-  if (verified[0].state && verified[0].state !== 'unspent') {
+  if (verified[0].state !== 'unspent') {
     throw new Error(`unexpected verification state ${verified[0].state}`);
+  }
+  if (!Array.isArray(verified[0].views) || verified[0].views.length !== tx.inputs.length) {
+    throw new Error('invalid views to sign the inscription transaction');
   }
 
   const signedRaw = signSafeTransaction(tx, verified[0].views, params.spendPrivateKey, params.signerIndex ?? 0, params.isSpendPrivateSum);
@@ -151,10 +154,10 @@ export const transferInscription = async (utxo: InscriptionUtxoClient, params: T
   if (!Array.isArray(sent) || sent.length !== 1 || !sent[0]) {
     throw new Error('invalid transaction submission response');
   }
-  if (sent[0].request_id && sent[0].request_id !== request_id) {
+  if (sent[0].request_id !== request_id) {
     throw new Error(`unexpected submission request ID ${sent[0].request_id}`);
   }
-  if (sent[0].raw_transaction && sent[0].raw_transaction !== signedRaw) {
+  if (sent[0].raw_transaction !== signedRaw) {
     throw new Error(`sequencer returned a different raw transaction for ${request_id}`);
   }
   return sent;

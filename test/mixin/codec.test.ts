@@ -513,7 +513,10 @@ describe('Phase 2 binary codec hardening', () => {
       expect(decoded.aggregatedSignature).toEqual(tx.aggregatedSignature);
       expect(decoded.signatureMap).toEqual([]);
       expect(encodeSafeTransaction(decoded)).toBe(raw);
-      expect(encodeSafeTransaction(decoded, [])).not.toBe(raw);
+      const signatures = [{ 0: 'ef'.repeat(64) }];
+      expect(encodeSafeTransaction(decoded, signatures)).toBe(raw);
+      expect(encodeSafeTransaction({ ...decoded, signatureMap: signatures })).toBe(raw);
+      expect(encodeSafeTransaction(decoded, [])).toBe(encodeSafeTransaction({ ...tx, aggregatedSignature: undefined }));
     }
   });
 

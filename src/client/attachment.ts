@@ -7,6 +7,12 @@ import { uuidParam } from './utils/path';
 const DefaultAttachmentMaxBytes = 2147483648;
 const DefaultAttachmentUploadTimeout = 60000;
 
+const uploadBody = (file: AttachmentUploadData) => {
+  // Axios sends the entire backing buffer for typed arrays, but respects Node Buffer slices.
+  if (!ArrayBuffer.isView(file) || file.byteLength === file.buffer.byteLength || (typeof Buffer !== 'undefined' && Buffer.isBuffer(file))) return file;
+  return new Uint8Array(file).buffer;
+};
+
 export const AttachmentKeystoreClient = (axiosInstance: AxiosInstance) => {
   const createAttachment = (): Promise<AttachmentResponse> => axiosInstance.post<unknown, AttachmentResponse>(`/attachments`);
 
@@ -14,7 +20,7 @@ export const AttachmentKeystoreClient = (axiosInstance: AxiosInstance) => {
     axios.create()({
       url: uploadURL,
       method: 'PUT',
-      data: file,
+      data: uploadBody(file),
       headers: {
         'x-amz-acl': 'public-read',
         'Content-Type': options.contentType ?? 'application/octet-stream',

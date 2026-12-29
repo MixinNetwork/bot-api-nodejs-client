@@ -175,6 +175,7 @@ export const buildSafeTransactionRecipient = (members: string[], threshold: numb
   };
 };
 
+/** An explicit empty signature list requests the unsigned payload, like Go's PayloadMarshal. */
 export const encodeSafeTransaction = (tx: SafeTransaction, sigs?: Record<number, string>[]) => {
   if (tx.version !== TxVersionHashSignature) throw new Error(`invalid version ${tx.version}`);
   if (tx.inputs.length > SliceCountLimit) throw new Error(`too many transaction inputs ${tx.inputs.length}`);
@@ -207,7 +208,8 @@ export const encodeSafeTransaction = (tx: SafeTransaction, sigs?: Record<number,
   enc.writeUint32(extra.byteLength);
   enc.write(extra);
 
-  if (sigs === undefined && tx.aggregatedSignature) {
+  // Go's EncodeTransaction prioritizes an aggregate over ordinary signatures.
+  if (tx.aggregatedSignature && sigs?.length !== 0) {
     enc.encodeAggregatedSignature(tx.aggregatedSignature);
   } else {
     const signatureMap = sigs ?? tx.signatureMap ?? [];
@@ -405,6 +407,7 @@ export const buildSafeTransaction = (
   };
 };
 
+/** An existing aggregate is preserved in the returned transaction. Ordinary signing cannot extend it. */
 export const signSafeTransaction = (tx: SafeTransaction, views: string[], privateKey: string, index = 0, isSum = false) => {
   if (!Number.isInteger(index) || index < 0 || index > MaximumEncodingInt) {
     throw new Error(`invalid signer index ${index}`);
@@ -413,6 +416,9 @@ export const signSafeTransaction = (tx: SafeTransaction, views: string[], privat
     throw new Error(`invalid views length: expected ${tx.inputs.length}, got ${views.length}`);
   }
   const existing = tx.signatureMap ?? [];
+  if (tx.aggregatedSignature && existing.length > 0) {
+    throw new Error(`invalid signatures map ${existing.length} with aggregated signature`);
+  }
   if (existing.length > 0 && existing.length !== tx.inputs.length) {
     throw new Error(`invalid existing signatureMap length: expected ${tx.inputs.length}, got ${existing.length}`);
   }
@@ -445,7 +451,7 @@ export const signSafeTransaction = (tx: SafeTransaction, views: string[], privat
     signaturesMap.push(sigs);
   }
 
-  return encodeSafeTransaction(tx, signaturesMap);
+  return encodeSafeTransaction({ ...tx, signatureMap: signaturesMap });
 };
 
 export const estimateStorageCost = (extra: Buffer) => {

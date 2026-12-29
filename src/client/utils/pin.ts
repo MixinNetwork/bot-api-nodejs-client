@@ -61,7 +61,8 @@ export const sharedEd25519Key = (keystore: AppKeystore | NetworkUserKeystore) =>
   } else {
     throw new Error('missing setup server public key');
   }
-  const pri = ed.edwardsToMontgomeryPriv(parseEd25519Seed(keystore.session_private_key, 'session private key'));
+  if (!isHash(keystore.session_private_key)) throw new Error('invalid session private key');
+  const pri = ed.edwardsToMontgomeryPriv(Buffer.from(keystore.session_private_key, 'hex'));
   return Buffer.from(ed.x25519.getSharedSecret(new Uint8Array(pri), new Uint8Array(pub)));
 };
 

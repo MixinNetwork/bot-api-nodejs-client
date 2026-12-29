@@ -148,20 +148,26 @@ describe('getInscriptionOutput', () => {
 });
 
 describe('transferInscription', () => {
+  const request_id = '00000000-0000-4000-8000-000000000001';
   const ghost = {
     mask: publicFromPrivate(newKeyFromSeed(Buffer.alloc(64, 4))).toString('hex'),
     keys: [publicFromPrivate(newKeyFromSeed(Buffer.alloc(64, 5))).toString('hex')],
   };
 
   const transferClient = (utxo: SafeUtxoOutput) => {
-    const sendTransactions = vi.fn(async (params: { raw: string; request_id: string }[]) => params.map(p => ({ request_id: p.request_id }) as SequencerTransactionRequest));
+    const sendTransactions = vi.fn<InscriptionUtxoClient['sendTransactions']>(async params =>
+      params.map(p => ({ request_id: p.request_id, raw_transaction: p.raw }) as SequencerTransactionRequest),
+    );
+    const verifyTransaction = vi.fn<InscriptionUtxoClient['verifyTransaction']>(async params =>
+      params.map(p => ({ request_id: p.request_id, state: 'unspent', views: [viewKey] }) as SequencerTransactionRequest),
+    );
     return {
       client: {
         safeOutputs: vi.fn(async () => [utxo]),
         ghostKey: vi.fn(async () => [ghost]),
-        verifyTransaction: vi.fn(async () => [{ views: [viewKey] }] as SequencerTransactionRequest[]),
+        verifyTransaction,
         sendTransactions,
-      } as InscriptionUtxoClient,
+      },
       sendTransactions,
     };
   };
@@ -176,13 +182,14 @@ describe('transferInscription', () => {
       threshold: 1,
       spendPrivateKey,
       memo: 'enjoy',
-      request_id: '00000000-0000-4000-8000-000000000001',
+      request_id,
     });
 
-    expect(results[0].request_id).toBe('00000000-0000-4000-8000-000000000001');
+    expect(results[0].request_id).toBe(request_id);
     expect(client.safeOutputs).toHaveBeenCalledWith({ members: undefined, threshold: undefined, state: 'unspent', offset: undefined, limit: 500 });
 
-    const raw = sendTransactions.mock.calls[0][0][0].raw as string;
+    const raw = sendTransactions.mock.calls[0][0][0].raw;
+    expect(results[0].raw_transaction).toBe(raw);
     const tx = decodeSafeTransaction(raw);
     expect(tx.inputs).toEqual([{ hash: utxo.transaction_hash, index: utxo.output_index }]);
     expect(tx.outputs).toHaveLength(1);
@@ -190,6 +197,39 @@ describe('transferInscription', () => {
     expect(tx.outputs[0].keys).toEqual(ghost.keys);
     expect(Buffer.from(tx.extra).toString()).toBe('enjoy');
     expect(tx.signatureMap?.[0]?.[0]).toHaveLength(128);
+  });
+
+  it.each([
+    [[], 'invalid verification response'],
+    [[null], 'invalid verification response'],
+    [[{ state: 'unspent', views: [viewKey] }], 'unexpected verification request ID'],
+    [[{ request_id: userID, state: 'unspent', views: [viewKey] }], 'unexpected verification request ID'],
+    [[{ request_id, views: [viewKey] }], 'unexpected verification state'],
+    [[{ request_id, state: 'spent', views: [viewKey] }], 'unexpected verification state'],
+    [[{ request_id, state: 'unspent', views: [] }], 'invalid views'],
+    [[{ request_id, state: 'unspent', views: { length: 1, 0: viewKey } }], 'invalid views'],
+  ] as const)('does not submit an invalid verification result %j', async (response, message) => {
+    const utxo = inscriptionOutput(7, 'dd'.repeat(32));
+    const { client } = transferClient(utxo);
+    client.verifyTransaction.mockResolvedValueOnce(response as unknown as SequencerTransactionRequest[]);
+    await expect(transferInscription(client, { utxo, receivers: [userID], threshold: 1, spendPrivateKey, request_id })).rejects.toThrow(message);
+    expect(client.sendTransactions).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [[], 'invalid transaction submission response'],
+    [[null], 'invalid transaction submission response'],
+    [[{}, {}], 'invalid transaction submission response'],
+    [[{}], 'unexpected submission request ID'],
+    [[{ request_id: userID }], 'unexpected submission request ID'],
+    [[{ request_id }], 'different raw transaction'],
+    [[{ request_id, raw_transaction: 'abcd' }], 'different raw transaction'],
+  ] as const)('rejects an invalid submission result %j', async (response, message) => {
+    const utxo = inscriptionOutput(7, 'dd'.repeat(32));
+    const { client } = transferClient(utxo);
+    client.sendTransactions.mockResolvedValueOnce(response as unknown as SequencerTransactionRequest[]);
+    await expect(transferInscription(client, { utxo, receivers: [userID], threshold: 1, spendPrivateKey, request_id })).rejects.toThrow(message);
+    expect(client.sendTransactions).toHaveBeenCalledOnce();
   });
 
   it('rejects outputs without inscription or with mismatched hash', async () => {
