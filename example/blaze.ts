@@ -1,12 +1,10 @@
-const { MixinApi, base64RawURLDecode } = require('../dist');
+const { MixinApi, base64RawURLDecode } = require('..');
 const { BlazeKeystoreClient } = require('../dist/blaze');
 const keystore = require('../keystore.json'); // keystore from your bot
 
-const userAgent = 'node-sdk-test';
-const client = MixinApi({ keystore, requestConfig: { userAgent } });
+const client = MixinApi({ keystore });
 const blaze = BlazeKeystoreClient(keystore, {
   syncAck: true, // automatically send read status after receiving message
-  userAgent,
 });
 
 const handler = {
@@ -41,14 +39,5 @@ const handler = {
     console.log(`group ${group.name} information updated`);
   },
 };
-
-const main = async () => {
-  console.log(`start bot`);
-  const me = await client.user.profile();
-  console.log(`Bot user: ${me.full_name}`);
-
-  // ws will auto reconnect after connect closing
-  blaze.loop(handler);
-};
-
-main();
+// ws will auto reconnect after connect closing
+blaze.loop(handler);
