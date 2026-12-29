@@ -108,7 +108,7 @@ describe('HTTP client', () => {
     expect(ids[0]).not.toBe(ids[1]);
   });
 
-  it.each([{} as Keystore, { ...keystore, session_private_key: '01' }, { ...keystore, session_id: 'invalid' }])(
+  it.each([null as unknown as Keystore, {} as Keystore, { ...keystore, session_private_key: '01' }, { ...keystore, session_id: 'invalid' }])(
     'rejects invalid credentials before sending a request',
     async credentials => {
       const adapter = vi.fn();
@@ -121,12 +121,17 @@ describe('HTTP client', () => {
     },
   );
 
-  it('rejects an unsigned request even when an Authorization header is provided', async () => {
-    const adapter = vi.fn();
-    const client = http(undefined as never, { headers: { Authorization: 'Bearer external' }, retry: 0, adapter } as Parameters<typeof http>[1]);
+  it('sends unsigned requests without Authorization when keystore is omitted', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => response(config, { data: { ok: true } }));
+    const client = http(undefined, { headers: { Authorization: 'Bearer external' }, retry: 0, adapter } as Parameters<typeof http>[1]);
 
-    await expect(client.get('/network')).rejects.toThrow('Invalid keystore');
-    expect(adapter).not.toHaveBeenCalled();
+    await expect(client.post('/oauth/token', { client_id: keystore.app_id, code: 'abc' })).resolves.toEqual({ ok: true });
+    expect(adapter).toHaveBeenCalledOnce();
+    const sent = adapter.mock.calls[0][0];
+    expect(sent.headers.get('Authorization')).toBeUndefined();
+    expect(uuidVersion(String(sent.headers.get('X-Request-Id')))).toBe(4);
+    expect(sent.headers.getContentType()).toBe('application/json');
+    expect(sent.data).toBe(JSON.stringify({ client_id: keystore.app_id, code: 'abc' }));
   });
 
   it('always signs requests with the supplied keystore', async () => {
@@ -355,7 +360,7 @@ describe('HTTP client', () => {
       });
     });
     const postServerClient = http(keystore, { retry: 2, adapter: serverAdapter } as Parameters<typeof http>[1]);
-    await expect(postServerClient.post('/resource', { amount: '1' })).rejects.toBeInstanceOf(AxiosError);
+    await expect(postServerClient.post('/resource', { amount: '1' })).rejects.toBeInstanceOf(ResponseError);
     expect(serverAdapter).toHaveBeenCalledOnce();
 
     const rateLimitAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
@@ -368,7 +373,7 @@ describe('HTTP client', () => {
       });
     });
     const rateLimitClient = http(keystore, { retry: 2, adapter: rateLimitAdapter } as Parameters<typeof http>[1]);
-    await expect(rateLimitClient.get('/resource')).rejects.toBeInstanceOf(AxiosError);
+    await expect(rateLimitClient.get('/resource')).rejects.toBeInstanceOf(ResponseError);
     expect(rateLimitAdapter).toHaveBeenCalledOnce();
   });
 
@@ -397,14 +402,15 @@ describe('HTTP client', () => {
     expect(errorMap).toHaveBeenCalled();
   });
 
-  it('rejects non-object 200 payloads and passes non-2xx AxiosError through unchanged', async () => {
+  it('unwraps Mixin error envelopes on non-2xx responses into ResponseError while keeping non-JSON HTTP errors as AxiosError', async () => {
     for (const badBody of [null, undefined, '<html>502 Bad Gateway</html>']) {
       const badAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => response(config, badBody));
       const badClient = http(keystore, { retry: 0, adapter: badAdapter } as Parameters<typeof http>[1]);
       await expect(badClient.get('/resource')).rejects.toThrow('Invalid API response: expected JSON object');
     }
 
-    const apiError = { code: 401, description: 'Unauthorized', status: 401, extra: { reason: 'expired' } };
+    // 4xx with Mixin JSON error envelope unwraps into ResponseError and passes it to hooks.
+    const apiError = { code: 401, description: 'Unauthorized', extra: { reason: 'expired' } };
     const httpErrAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
       throw new AxiosError('Request failed with status code 401', 'ERR_BAD_REQUEST', config, undefined, {
         config,
@@ -415,8 +421,45 @@ describe('HTTP client', () => {
       });
     });
     const responseCallback = vi.fn();
-    const httpErrClient = http(keystore, { retry: 0, responseCallback, adapter: httpErrAdapter } as Parameters<typeof http>[1]);
-    await expect(httpErrClient.get('/me')).rejects.toBeInstanceOf(AxiosError);
-    expect(responseCallback.mock.calls[0][0]).toBeInstanceOf(AxiosError);
+    const errorMap = vi.fn();
+    const httpErrClient = http(keystore, { retry: 0, responseCallback, errorMap, adapter: httpErrAdapter } as Parameters<typeof http>[1]);
+    await expect(httpErrClient.get('/me')).rejects.toMatchObject({
+      name: 'ResponseError',
+      code: 401,
+      description: 'Unauthorized',
+      status: 401,
+      extra: { reason: 'expired' },
+      originalError: apiError,
+    });
+    expect(responseCallback.mock.calls[0][0]).toBeInstanceOf(ResponseError);
+    expect(errorMap.mock.calls[0][0]).toBeInstanceOf(ResponseError);
+    expect(responseCallback.mock.calls[0][0].requestId).toBe(httpErrAdapter.mock.calls[0][0].headers.get('X-Request-Id'));
+
+    // GET 5xx with Mixin JSON error still retries before unwrapping into ResponseError.
+    const retry500Adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError('server error', 'ERR_BAD_RESPONSE', config, undefined, {
+        config,
+        data: { error: { code: 500, description: 'Internal Server Error', status: 500 } },
+        headers: {},
+        status: 500,
+        statusText: 'Internal Server Error',
+      });
+    });
+    const retry500Client = http(keystore, { retry: 1, adapter: retry500Adapter } as Parameters<typeof http>[1]);
+    await expect(retry500Client.get('/resource')).rejects.toBeInstanceOf(ResponseError);
+    expect(retry500Adapter).toHaveBeenCalledTimes(2);
+
+    // Non-2xx gateway HTML without Mixin error payload remains an AxiosError.
+    const gatewayAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError('Request failed with status code 502', 'ERR_BAD_RESPONSE', config, undefined, {
+        config,
+        data: '<html>502 Bad Gateway</html>',
+        headers: {},
+        status: 502,
+        statusText: 'Bad Gateway',
+      });
+    });
+    const gatewayClient = http(keystore, { retry: 0, adapter: gatewayAdapter } as Parameters<typeof http>[1]);
+    await expect(gatewayClient.get('/resource')).rejects.toBeInstanceOf(AxiosError);
   });
 });

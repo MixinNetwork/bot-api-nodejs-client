@@ -6,6 +6,7 @@ describe('ResponseError', () => {
     const originalError = { description: 'Invalid <amount>' };
     const err = new ResponseError(100, 'invalid', 400, extra, 'request-id', originalError);
 
+    expect(err.name).toBe('ResponseError');
     expect(err).toMatchObject({ code: 100, requestId: 'request-id', extra, originalError });
     expect(err.message).toContain('extra: {"path":"/safe/outputs"}');
     expect(err.message).toContain('originalError: {"description":"Invalid <amount>"}');

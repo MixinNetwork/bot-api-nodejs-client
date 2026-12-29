@@ -1,9 +1,12 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
-import type { AppKeystore, Keystore } from '../../src/client/types';
+import type { AppKeystore, Keystore, RequestConfig } from '../../src/client/types';
 import { buildClient } from '../../src/client/utils/client';
+import { CodeClient } from '../../src/client/code';
+import { ExternalClient } from '../../src/client/external';
 import { MixinApi } from '../../src/client/mixin-client';
 import { NetworkClient } from '../../src/client/network';
+import { OAuthClient } from '../../src/client/oauth';
 import { PaymentClient } from '../../src/client/payment';
 import { base64RawURLDecode } from '../../src/client/utils/base64';
 import { sha256Hash } from '../../src/client/utils/uniq';
@@ -46,7 +49,7 @@ describe('client builders', () => {
           retry: 0,
           headers: { 'user-agent': 'header-agent/1.0', 'X-Client': 'test' },
           adapter,
-        } as Parameters<typeof createClient>[0]['requestConfig'],
+        } as RequestConfig,
       });
 
       await expect(client.httpRequest({ method: 'GET', url: '/network' })).resolves.toBe(true);
@@ -60,7 +63,7 @@ describe('client builders', () => {
 
     it('sends mixin-node-sdk/<version> by default', async () => {
       const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: true }, headers: {}, status: 200, statusText: 'OK' }));
-      const client = createClient({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof createClient>[0]['requestConfig'] });
+      const client = createClient({ keystore, requestConfig: { retry: 0, adapter } as RequestConfig });
 
       await client.httpRequest({ method: 'GET', url: '/network' });
       expect(adapter.mock.calls[0][0].headers.get('User-Agent')).toBe(`mixin-node-sdk/${version}`);
@@ -137,7 +140,7 @@ describe('client builders', () => {
     'authorizes public endpoints, OAuth exchange, and generic requests through MixinApi',
     async credentials => {
       const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: true }, headers: {}, status: 200, statusText: 'OK' }));
-      const client = MixinApi({ keystore: credentials, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
+      const client = MixinApi({ keystore: credentials, requestConfig: { retry: 0, adapter } as RequestConfig });
 
       await client.network.chains();
       await client.network.topAssets();
@@ -170,7 +173,7 @@ describe('client builders', () => {
       status: 200,
       statusText: 'OK',
     }));
-    const client = MixinApi({ keystore: credentials, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
+    const client = MixinApi({ keystore: credentials, requestConfig: { retry: 0, adapter } as RequestConfig });
 
     await expect(client.oauth.getToken({ client_id: credentials.app_id, code: 'code', ed25519: 'public-key' })).resolves.toMatchObject({
       scope: 'PROFILE:READ',
@@ -185,11 +188,45 @@ describe('client builders', () => {
     });
   });
 
+  it('supports unsigned public requests and PKCE OAuth token exchange on public standalone clients without a keystore', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({
+      config,
+      data: { data: { scope: 'PROFILE:READ', authorization_id: keystore.session_id } },
+      headers: {},
+      status: 200,
+      statusText: 'OK',
+    }));
+    const requestConfig = { retry: 0, adapter } as RequestConfig;
+
+    const oauthClient = OAuthClient({ requestConfig });
+    const networkClient = NetworkClient({ requestConfig });
+    const codeClient = CodeClient({ requestConfig });
+    const externalClient = ExternalClient({ requestConfig });
+
+    await oauthClient.getToken({ client_id: keystore.app_id, code: 'code', code_verifier: 'verifier', ed25519: 'pubkey' });
+    await networkClient.chains();
+    await codeClient.fetch(keystore.app_id);
+    await externalClient.exchangeRates();
+    await externalClient.httpRequest({ method: 'GET', url: '/external/tip/node' });
+
+    expect(adapter).toHaveBeenCalledTimes(5);
+    for (const [config] of adapter.mock.calls) {
+      expect(config.headers.get('Authorization')).toBeUndefined();
+      expect(config.headers.get('X-Request-Id')).toMatch(/^[0-9a-f-]{36}$/);
+    }
+
+    // Parameterless construction compiles and works for public standalone clients.
+    expect(OAuthClient().getToken).toBeTypeOf('function');
+    expect(NetworkClient().chains).toBeTypeOf('function');
+    expect(CodeClient().fetch).toBeTypeOf('function');
+    expect(ExternalClient().exchangeRates).toBeTypeOf('function');
+  });
+
   it.each([{ url: 'https://example.test/me' }, { url: '/me', baseURL: 'https://example.test' }])(
     'rejects cross-origin requests through the public generic request method: %j',
     async config => {
       const adapter = vi.fn();
-      const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
+      const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as RequestConfig });
 
       await expect(client.httpRequest(config)).rejects.toThrow('Invalid API origin');
       expect(adapter).not.toHaveBeenCalled();
@@ -198,7 +235,7 @@ describe('client builders', () => {
 
   it.each(['../me', '../safe/assets', '%2e%2e/me', '..\\me', '..'])('rejects traversal through user search before sending: %s', async keyword => {
     const adapter = vi.fn();
-    const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
+    const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as RequestConfig });
 
     await expect(client.user.search(keyword)).rejects.toThrow('Invalid API path');
     expect(adapter).not.toHaveBeenCalled();
@@ -208,7 +245,7 @@ describe('client builders', () => {
     'rejects traversal through asset search before sending: %s',
     async keyword => {
       const adapter = vi.fn();
-      const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
+      const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as RequestConfig });
 
       await expect(client.network.searchAssets(keyword)).rejects.toThrow('Invalid API path');
       expect(adapter).not.toHaveBeenCalled();
@@ -217,7 +254,7 @@ describe('client builders', () => {
 
   it('rejects malformed identifiers before signing or sending', async () => {
     const adapter = vi.fn();
-    const client = MixinApi({ keystore: {} as Keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
+    const client = MixinApi({ keystore: {} as Keystore, requestConfig: { retry: 0, adapter } as RequestConfig });
     const invalidID = `${keystore.app_id}/extra`;
 
     await expect(client.app.favorite(invalidID)).rejects.toThrow('invalid app id');
@@ -238,7 +275,7 @@ describe('client builders', () => {
 
   it('accepts both UUID and 64-char hex hashes on dual-format routes', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: true }, headers: {}, status: 200, statusText: 'OK' }));
-    const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
+    const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as RequestConfig });
     const id = keystore.app_id;
     const hash = 'a99c2e0e2b1da4d648755ef19bd95139acbbe6564cfb06dec7cd34931ca72cdc';
 
@@ -272,7 +309,7 @@ describe('client builders', () => {
 
   it('escapes asset search names as a single path segment and preserves the default kind', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: true }, headers: {}, status: 200, statusText: 'OK' }));
-    const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as Parameters<typeof MixinApi>[0]['requestConfig'] });
+    const client = MixinApi({ keystore, requestConfig: { retry: 0, adapter } as RequestConfig });
 
     await expect(client.user.search('7000100')).resolves.toBe(true);
     await expect(client.network.searchAssets('foo..bar')).resolves.toBe(true);

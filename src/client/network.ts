@@ -1,10 +1,10 @@
 import type { AxiosInstance } from 'axios';
 import type { NetworkSnapshotRequest, NetworkInfoResponse, NetworkChainResponse, NetworkAssetResponse, NetworkPriceResponse, NetworkSnapshotResponse } from './types/network';
-import { buildClient } from './utils/client';
+import { buildPublicClient } from './utils/client';
 import { encodePathSegment, uuidOrHashParam, uuidParam } from './utils/path';
 
 /**
- * Network methods require API authorization, including public information endpoints.
+ * Network public information endpoints (can be called with or without a keystore).
  * Docs: https://developers.mixin.one/docs/api/transfer/snapshots
  */
 export const NetworkBaseClient = (axiosInstance: AxiosInstance) => ({
@@ -64,6 +64,6 @@ export const NetworkBaseClient = (axiosInstance: AxiosInstance) => ({
   },
 });
 
-export const NetworkClient = buildClient(NetworkBaseClient);
+export const NetworkClient = buildPublicClient(NetworkBaseClient);
 
 export default NetworkClient;

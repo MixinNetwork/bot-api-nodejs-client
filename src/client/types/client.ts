@@ -11,6 +11,11 @@ export interface RequestConfig extends Partial<
   retry?: number;
 }
 
+export interface PublicHTTPConfig {
+  keystore?: Keystore;
+  requestConfig?: RequestConfig;
+}
+
 export interface HTTPConfig {
   keystore: Keystore;
   requestConfig?: RequestConfig;
@@ -20,12 +25,20 @@ export interface BaseClient<KeystoreReturnType> {
   (config: HTTPConfig): KeystoreReturnType & RequestClient;
 }
 
+export interface PublicBaseClient<KeystoreReturnType> {
+  (config?: PublicHTTPConfig): KeystoreReturnType & RequestClient;
+}
+
 export type KeystoreClient<KeystoreReturnType extends object> = (axiosInstance: AxiosInstance, keystore: Keystore) => KeystoreReturnType;
 export type BaseInnerClient<KeystoreReturnType extends object> = (axiosInstance: AxiosInstance) => KeystoreReturnType;
 export type UnionKeystoreClient<KeystoreReturnType extends object> = BaseInnerClient<KeystoreReturnType> | KeystoreClient<KeystoreReturnType>;
 
 export interface BuildClient {
   <KeystoreReturnType extends object>(KeystoreClient: UnionKeystoreClient<KeystoreReturnType>): BaseClient<KeystoreReturnType>;
+}
+
+export interface BuildPublicClient {
+  <KeystoreReturnType extends object>(KeystoreClient: BaseInnerClient<KeystoreReturnType>): PublicBaseClient<KeystoreReturnType>;
 }
 
 export type GenericRequestConfig = Partial<

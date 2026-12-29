@@ -14,7 +14,26 @@ const API_ORIGIN = 'https://api.mixin.one';
 // Browsers forbid scripts from setting User-Agent, so only send the default outside them.
 const isBrowser = typeof window !== 'undefined' && typeof window.document !== 'undefined';
 
-export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance {
+interface ApiErrorPayload {
+  code: number;
+  description?: string;
+  status?: number;
+  extra?: object;
+}
+
+const isApiErrorPayload = (value: unknown): value is ApiErrorPayload => Boolean(value) && typeof value === 'object' && typeof (value as { code?: unknown }).code === 'number';
+
+const getRequestId = (res: AxiosResponse): string | undefined => {
+  const headers = res.config?.headers;
+  if (!headers) return undefined;
+  const value = typeof headers.get === 'function' ? headers.get('X-Request-Id') : (headers as Record<string, unknown>)['X-Request-Id'];
+  return value != null ? String(value) : undefined;
+};
+
+const toResponseError = (error: ApiErrorPayload, res: AxiosResponse) =>
+  new ResponseError(error.code, error.description ?? '', error.status ?? res.status, error.extra, getRequestId(res), error);
+
+export function http(keystore?: Keystore, config?: RequestConfig): AxiosInstance {
   const timeout = config?.timeout ?? 10000;
   const hasHeaderUserAgent = Object.keys(config?.headers ?? {}).some(key => key.toLowerCase() === 'user-agent');
   const retries = config?.retry ?? 5;
@@ -55,10 +74,14 @@ export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance 
     // Send the exact text signed here, without a second Axios transformation.
     config.transformRequest = [];
     const requestID = uuid();
-    const token = signAccessToken(config.method, url, config.data ?? '', requestID, keystore);
-    if (!token) throw new Error('Invalid keystore: unable to sign API request');
     headers.set('X-Request-Id', requestID, true);
-    headers.set('Authorization', `Bearer ${token}`, true);
+    if (keystore !== undefined) {
+      const token = signAccessToken(config.method, url, config.data ?? '', requestID, keystore);
+      if (!token) throw new Error('Invalid keystore: unable to sign API request');
+      headers.set('Authorization', `Bearer ${token}`, true);
+    } else {
+      headers.delete('Authorization');
+    }
     return config;
   });
 
@@ -68,7 +91,7 @@ export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance 
     }
     const { data, error } = res.data;
     if (error) {
-      throw new ResponseError(error.code, error.description, error.status, error.extra, res.config?.headers?.get?.('X-Request-Id')?.toString(), error);
+      throw toResponseError(error, res);
     }
     return data;
   });
@@ -92,9 +115,16 @@ export function http(keystore: Keystore, config?: RequestConfig): AxiosInstance 
   });
 
   ins.interceptors.response.use(undefined, async (e: any) => {
-    await config?.responseCallback?.(e);
-    await config?.errorMap?.(e);
-    return Promise.reject(e);
+    let err = e;
+    if (axios.isAxiosError(e) && e.response && e.response.data && typeof e.response.data === 'object') {
+      const apiError = (e.response.data as { error?: unknown }).error;
+      if (isApiErrorPayload(apiError)) {
+        err = toResponseError(apiError, e.response);
+      }
+    }
+    await config?.responseCallback?.(err);
+    await config?.errorMap?.(err);
+    return Promise.reject(err);
   });
 
   return ins;

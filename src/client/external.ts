@@ -1,7 +1,7 @@
 import type { AxiosInstance } from 'axios';
 import type { DepositRequest, ProxyRequest } from './types/external';
 import type { CheckAddressRequest, CheckAddressResponse, ExchangeRateResponse, ExternalTransactionResponse } from './types/network';
-import { buildClient } from './utils/client';
+import { buildPublicClient } from './utils/client';
 
 export const ExternalKeystoreClient = (axiosInstance: AxiosInstance) => ({
   /**
@@ -30,6 +30,6 @@ export const ExternalKeystoreClient = (axiosInstance: AxiosInstance) => ({
   proxy: (params: ProxyRequest): Promise<any> => axiosInstance.post<unknown, any>('/external/proxy', params),
 });
 
-export const ExternalClient = buildClient(ExternalKeystoreClient);
+export const ExternalClient = buildPublicClient(ExternalKeystoreClient);
 
 export default ExternalClient;

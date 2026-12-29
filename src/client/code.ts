@@ -1,6 +1,6 @@
 import type { AxiosInstance } from 'axios';
 import type { CodeResponse, SchemeResponse } from './types/code';
-import { buildClient } from './utils/client';
+import { buildPublicClient } from './utils/client';
 import { uuidParam } from './utils/path';
 
 /**
@@ -13,6 +13,6 @@ export const CodeKeystoreClient = (axiosInstance: AxiosInstance) => ({
   schemes: (target: string): Promise<SchemeResponse> => axiosInstance.post<unknown, SchemeResponse>(`/schemes`, { target }),
 });
 
-export const CodeClient = buildClient(CodeKeystoreClient);
+export const CodeClient = buildPublicClient(CodeKeystoreClient);
 
 export default CodeClient;

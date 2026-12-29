@@ -1,6 +1,6 @@
 import type { AxiosInstance } from 'axios';
 import type { AccessTokenRequest, AccessTokenResponse, AuthorizationResponse, AuthorizeRequest } from './types/oauth';
-import { buildClient } from './utils/client';
+import { buildPublicClient } from './utils/client';
 
 /**
  * Method to get user access code
@@ -19,6 +19,6 @@ export const OAuthBaseClient = (axiosInstance: AxiosInstance) => ({
   revokeAuthorize: (clientId: string) => axiosInstance.post<unknown, void>('/oauth/cancel', { client_id: clientId }),
 });
 
-export const OAuthClient = buildClient(OAuthBaseClient);
+export const OAuthClient = buildPublicClient(OAuthBaseClient);
 
 export default OAuthClient;
