@@ -99,6 +99,29 @@ describe('API clients', () => {
     expect(post).toHaveBeenCalledWith(path, { circle_id: circleID, action });
   });
 
+  it('skips attachment creation when the upload was already canceled', async () => {
+    const post = vi.fn();
+    const client = AttachmentKeystoreClient({ post } as unknown as AxiosInstance);
+    await expect(client.upload(Buffer.from('data'), { signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('does not start the PUT if canceled during attachment creation', async () => {
+    const controller = new AbortController();
+    const post = vi.fn().mockResolvedValue({ upload_url: 'https://upload.example.test/object' });
+    const client = AttachmentKeystoreClient({ post } as unknown as AxiosInstance);
+    const createSpy = vi.spyOn(axios, 'create').mockReturnValue(vi.fn() as unknown as AxiosInstance);
+    try {
+      const upload = client.upload(Buffer.from('data'), { signal: controller.signal });
+      controller.abort();
+      await expect(upload).rejects.toMatchObject({ code: 'ERR_CANCELED' });
+      expect(post).toHaveBeenCalledWith('/attachments', undefined, { signal: controller.signal });
+      expect(createSpy).not.toHaveBeenCalled();
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
   it('supports Node Buffer upload with maxBodyLength and timeout in AttachmentKeystoreClient.upload', async () => {
     const post = vi.fn().mockResolvedValue({
       attachment_id: id,
@@ -110,13 +133,19 @@ describe('API clients', () => {
     try {
       const client = AttachmentKeystoreClient({ post } as unknown as AxiosInstance);
       const data = Buffer.from('hello attachment');
-      const result = await client.upload(data, { timeout: 15000, contentType: 'text/plain' });
+      const { signal } = new AbortController();
+      const options = { timeout: 15000, contentType: 'text/plain', signal };
+      const upload = client.upload(data, options);
+      options.signal = AbortSignal.abort();
+      const result = await upload;
 
       expect(result).toEqual({ attachment_id: id, view_url: 'https://view.example.test/object' });
+      expect(post).toHaveBeenCalledWith('/attachments', undefined, { signal });
       expect(uploadRequest).toHaveBeenCalledWith(
         expect.objectContaining({
           url: 'https://upload.example.test/object',
           method: 'PUT',
+          signal,
           data,
           timeout: 15000,
           maxContentLength: 2147483648,

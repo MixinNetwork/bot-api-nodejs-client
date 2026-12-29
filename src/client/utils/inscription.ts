@@ -131,7 +131,7 @@ export const transferInscription = async (utxo: InscriptionUtxoClient, params: T
   const receivers = [...params.receivers];
   // Inscription recipients must be able to satisfy the threshold even for XIN addresses.
   if (!Number.isInteger(threshold) || threshold < 1 || threshold > receivers.length) throw new Error(`invalid threshold: ${threshold}`);
-  let utxoOutput = params.utxo;
+  let utxoOutput = params.utxo ? { ...params.utxo } : undefined;
   if (!utxoOutput) {
     if (inscriptionHash === undefined) throw new Error('either utxo or inscriptionHash is required to transfer an inscription');
     utxoOutput = await getInscriptionOutput(utxo, inscriptionHash, {

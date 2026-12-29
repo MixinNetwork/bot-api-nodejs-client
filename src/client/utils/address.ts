@@ -14,6 +14,8 @@ export const MixAddressVersion = 2;
 const MainAddressMaxEncodedLength = 93;
 const MixAddressMaxEncodedLength = 5604;
 
+const hasValidMainnetKeys = (payload: Uint8Array) => checkPublicKey(payload.subarray(0, 32)) && checkPublicKey(payload.subarray(32));
+
 export const getPublicFromMainnetAddress = (address: string) => {
   try {
     if (!address.startsWith(MainAddressPrefix)) return undefined;
@@ -28,7 +30,7 @@ export const getPublicFromMainnetAddress = (address: string) => {
     const msg = Buffer.concat([Buffer.from(MainAddressPrefix), Buffer.from(payload)]);
     const checksum = newHash(msg);
     if (!checksum.subarray(0, 4).equals(Buffer.from(data.subarray(data.length - 4)))) return undefined;
-    if (!checkPublicKey(payload.subarray(0, 32)) || !checkPublicKey(payload.subarray(32, 64))) return undefined;
+    if (!hasValidMainnetKeys(payload)) return undefined;
     return Buffer.from(payload);
   } catch {
     return undefined;
@@ -66,13 +68,17 @@ export const parseMixAddressBuffer = (payload: Buffer | Uint8Array): MixAddress 
   const memberData = payload.subarray(3);
   const ma: MixAddress = { version, threshold, uuidMembers: [], xinMembers: [] };
   if (memberData.length === total * 16) {
-    for (let i = 0; i < total; i++) {
-      const id = stringify(memberData, 16 * i);
-      ma.uuidMembers.push(id);
+    try {
+      for (let i = 0; i < total; i++) {
+        ma.uuidMembers.push(stringify(memberData, 16 * i));
+      }
+    } catch {
+      return undefined;
     }
   } else if (memberData.length === total * 64) {
     for (let i = 0; i < total; i++) {
       const pub = memberData.subarray(64 * i, 64 * (i + 1));
+      if (!hasValidMainnetKeys(pub)) return undefined;
       ma.xinMembers.push(getMainnetAddressFromPublic(Buffer.from(pub)));
     }
   } else {

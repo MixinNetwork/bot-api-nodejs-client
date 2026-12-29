@@ -359,9 +359,21 @@ describe('Tests for utils', () => {
     expect(getPublicFromMainnetAddress(identitySpend)).toBeUndefined();
   });
 
+  test.each([0, 32])('rejects a MIX address with an invalid XIN public key at offset %i in a later member', offset => {
+    const valid = getPublicFromMainnetAddress(getMainnetAddressFromSeed(Buffer.alloc(64, 2)))!;
+    const invalid = Buffer.from(valid);
+    invalid.fill(0, offset, offset + 32);
+    const payload = Buffer.concat([Buffer.from([MixAddressVersion, 1, 2]), valid, invalid]);
+    const mixAddress = getMixAddressStringFromBuffer(payload);
+    expect(parseMixAddressBuffer(payload)).toBeUndefined();
+    expect(parseMixAddress(mixAddress)).toBeUndefined();
+    expect(() => buildMixinOneSafePaymentUri({ mixAddress })).toThrow('fail to get payment destination address');
+  });
+
   // Ported from bot-api-go-client/core_regression_test.go (TestMixAddressRejectsMalformedPayloads)
   test('rejects malformed MIX address buffers and strings', () => {
     expect(parseMixAddressBuffer(Buffer.alloc(0))).toBeUndefined();
+    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 1, 1]), Buffer.alloc(16, 1)]))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 0, 1]), Buffer.alloc(16)]))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 65, 1]), Buffer.alloc(64)]))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion + 1, 1, 1]), Buffer.alloc(16)]))).toBeUndefined();

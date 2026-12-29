@@ -124,6 +124,23 @@ describe('safe transaction utilities', () => {
     expect(transaction.references).toEqual(['dd'.repeat(32)]);
   });
 
+  it('rejects mixed withdrawal and Mixin destinations before selecting or building', () => {
+    const inputs = [output('unspent', '1', 0)];
+    // @ts-expect-error A recipient cannot be both a withdrawal and a Mixin transfer.
+    const recipient: SafeTransactionRecipient = { ...buildSafeTransactionRecipient([userID], 1, '1'), destination: 'address' };
+    expect(() => getUnspentOutputsForRecipients(inputs, [recipient])).toThrow('cannot specify both destination and mixAddress');
+    expect(() => buildSafeTransaction(inputs, [recipient], [validGhost], Buffer.alloc(0))).toThrow('cannot specify both destination and mixAddress');
+  });
+
+  it('preserves the encoded transaction when the caller reuses the extra buffer', () => {
+    const extra = Buffer.from('memo');
+    const recipient = buildSafeTransactionRecipient([userID], 1, '1');
+    const tx = buildSafeTransaction([output('unspent', '1', 0)], [recipient], [validGhost], extra);
+    const raw = encodeSafeTransaction(tx);
+    extra.fill(0);
+    expect(encodeSafeTransaction(tx)).toBe(raw);
+  });
+
   it('rejects misplaced or multiple withdrawals without reordering recipients', () => {
     const input = output('unspent', '2', 0);
     const normal = buildSafeTransactionRecipient([userID], 1, '1');
@@ -373,7 +390,7 @@ describe('safe transaction utilities', () => {
     expect(() => signSafeRegistration(userID, tipSeedHex, Buffer.alloc(16))).toThrow('invalid private key length');
   });
 
-  it('signs safe transactions with seed, 64-byte expanded key, and canonical spend key while preserving existing multisig signatures', () => {
+  it('signs safe transactions with seed, 64-byte expanded key, and canonical spend key', () => {
     const utxo = output('unspent', '1', 0);
     const recipient = buildSafeTransactionRecipient([userID], 1, '1');
     const tx = buildSafeTransaction([utxo], [recipient], [validGhost], Buffer.from('sign-test'));
@@ -389,20 +406,26 @@ describe('safe transaction utilities', () => {
     expect(signedExpanded).toBe(signedSeed);
     expect(signedCanonical).toBe(signedSeed);
 
-    // Second multisig signer preserves signer 0's signature and computes payload hash on unsigned tx.
-    const partiallySigned = decodeSafeTransaction(signedSeed);
-    const secondSeed = Buffer.alloc(32, 9);
-    const fullySignedRaw = signSafeTransaction(partiallySigned, [view], secondSeed.toString('hex'), 1, false);
-    const fullySigned = decodeSafeTransaction(fullySignedRaw);
-    expect(Object.keys(fullySigned.signatureMap![0])).toEqual(['0', '1']);
-    expect(fullySigned.signatureMap![0][0]).toBe(partiallySigned.signatureMap![0][0]);
-    expect(Object.keys(partiallySigned.signatureMap![0])).toEqual(['0']);
-
     expect(() => signSafeTransaction(tx, [], seed.toString('hex'))).toThrow('invalid views length');
     expect(() => signSafeTransaction(tx, ['bad'], seed.toString('hex'))).toThrow('invalid view key');
     expect(() => signSafeTransaction(tx, [view], 'short')).toThrow('invalid spend private key');
     expect(() => signSafeTransaction(tx, [view], 'ff'.repeat(32), 0, true)).toThrow('invalid scalar encoding');
     expect(() => signSafeTransaction(tx, [view], seed.toString('hex'), -1)).toThrow('invalid signer index');
+  });
+
+  it('rebuilds every input signature map from the unsigned payload like Go signRawTransaction', () => {
+    const inputs = [output('unspent', '0.4', 0), output('unspent', '0.6', 1)];
+    const recipient = buildSafeTransactionRecipient([userID], 1, '1');
+    const tx = buildSafeTransaction(inputs, [recipient], [validGhost], Buffer.alloc(0));
+    const views = ['01'.repeat(32), '02'.repeat(32)];
+    const seed = '07'.repeat(32);
+    const previousRaw = signSafeTransaction(tx, views, '09'.repeat(32), 1);
+    const previous = decodeSafeTransaction(previousRaw);
+    const signed = signSafeTransaction(previous, views, seed);
+    expect(signed).toBe(signSafeTransaction(tx, views, seed));
+    expect(decodeSafeTransaction(signed).signatureMap?.map(Object.keys)).toEqual([['0'], ['0']]);
+    expect(signSafeTransaction(decodeSafeTransaction(signed), views, '09'.repeat(32), 1)).toBe(previousRaw);
+    expect(encodeSafeTransaction(previous)).toBe(previousRaw);
   });
 
   it('preserves the aggregate when signing a decoded transaction and rejects mixed input signatures', () => {

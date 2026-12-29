@@ -2,7 +2,7 @@ import { validate, v4 } from 'uuid';
 import BigNumber from 'bignumber.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { XINAssetID } from '../../constant';
-import type { Aggregated, Input, Output, GhostKey, PaymentParams, SafeTransaction, SafeTransactionRecipient, SafeUtxoOutput, MixAddress } from '../types';
+import type { Aggregated, Input, Output, GhostKey, PaymentParams, SafeMixinRecipient, SafeTransaction, SafeTransactionRecipient, SafeUtxoOutput, MixAddress } from '../types';
 import { AggregatedSignaturePrefix, Encoder, magic } from './encoder';
 import { Decoder } from './decoder';
 import { formatUnits, IntegerPrecision, MaximumEncodingInt, parseInteger } from './amount';
@@ -10,7 +10,7 @@ import { base64RawURLEncode } from './base64';
 import { TIPBodyForSequencerRegister } from './tip';
 import { getPublicFromMainnetAddress, buildMixAddress, parseMixAddress, MainAddressPrefix } from './address';
 import { encodeScript, MaxMembers } from './multisigs';
-import { isStorageRecipient, isValidRecipientThreshold, StorageAddress, StorageThreshold } from './recipient';
+import { isStorageRecipient, isValidRecipientThreshold, StorageAddress, StorageThreshold, validateRecipientDestinations } from './recipient';
 import { hashParam, isHash } from './path';
 import { signTipBody } from './pin';
 import { blake3Hash, newHash, sha512Hash } from './uniq';
@@ -127,6 +127,7 @@ const transactionUnits = (amount: string) => {
 
 export const getUnspentOutputsForRecipients = (outputs: SafeUtxoOutput[], rs: SafeTransactionRecipient[], options: { includeInscriptions?: boolean } = {}) => {
   if (rs.length === 0) throw new Error('empty recipients');
+  validateRecipientDestinations(rs);
   // The kernel encodes each amount separately, so truncate each one before summing.
   const totalOutput = rs.reduce((prev, cur) => prev.plus(transactionUnits(cur.amount)), BigNumber('0'));
 
@@ -160,7 +161,7 @@ export const getUnspentOutputsForRecipients = (outputs: SafeUtxoOutput[], rs: Sa
   throw new Error('insufficient total input outputs');
 };
 
-export const buildSafeTransactionRecipient = (members: string[], threshold: number, amount: string): SafeTransactionRecipient => {
+export const buildSafeTransactionRecipient = (members: string[], threshold: number, amount: string): SafeMixinRecipient => {
   if (members.length === 0) throw new Error('empty members to build safe transaction recipient');
   if (members.length > MaxMembers) throw new Error(`too many members: ${members.length}`);
 
@@ -171,8 +172,8 @@ export const buildSafeTransactionRecipient = (members: string[], threshold: numb
     uuidMembers: [],
   } as MixAddress;
 
-  if (members.every(m => m.startsWith(MainAddressPrefix) && getPublicFromMainnetAddress(m))) mixAddress.xinMembers = members;
-  if (members.every(m => validate(m))) mixAddress.uuidMembers = members;
+  if (members.every(m => m.startsWith(MainAddressPrefix) && getPublicFromMainnetAddress(m))) mixAddress.xinMembers = [...members];
+  if (members.every(m => validate(m))) mixAddress.uuidMembers = [...members];
   if (mixAddress.uuidMembers.length === 0 && mixAddress.xinMembers.length === 0) throw new Error('empty members to build safe transaction recipient');
 
   if (!isValidRecipientThreshold(mixAddress)) throw new Error(`invalid threshold: ${threshold}`);
@@ -344,8 +345,9 @@ export const buildSafeTransaction = (
   if (rs.length > SliceCountLimit) throw new Error(`too many outputs ${rs.length}`);
   if (references.length > ReferencesCountLimit) throw new Error(`too many references ${references.length}`);
   const normalizedReferences = references.map(r => hashParam(r).toLowerCase());
+  validateRecipientDestinations(rs);
   // Ghost keys are tied to output indices, so a misplaced withdrawal cannot be reordered.
-  if (rs.some((r, i) => i > 0 && 'destination' in r)) throw new Error('only the first output can be a withdrawal');
+  if (rs.some((r, i) => i > 0 && r.destination !== undefined)) throw new Error('only the first output can be a withdrawal');
   const outputUnits = rs.map(r => transactionUnits(r.amount));
   const totalOutput = outputUnits.reduce((sum, units) => sum.plus(units), BigNumber(0));
   checkStorageCapacity(extra);
@@ -374,7 +376,7 @@ export const buildSafeTransaction = (
   for (let i = 0; i < rs.length; i++) {
     const r = rs[i];
     const amount = formatUnits(outputUnits[i], IntegerPrecision).toFixed();
-    if ('destination' in r) {
+    if (r.destination !== undefined) {
       if (!r.destination) throw new Error('invalid withdrawal destination');
       outputs.push({
         type: OutputTypeWithdrawalSubmit,
@@ -424,7 +426,7 @@ export const buildSafeTransaction = (
   return {
     version: TxVersionHashSignature,
     asset,
-    extra,
+    extra: Buffer.from(extra),
     inputs,
     outputs,
     references: normalizedReferences,
@@ -432,7 +434,10 @@ export const buildSafeTransaction = (
   };
 };
 
-/** An existing aggregate is preserved in the returned transaction. Ordinary signing cannot extend it. */
+/**
+ * Rebuilds ordinary signatures for this signer only. The default index is 0 for Go-compatible 1/1 transactions.
+ * An existing aggregate is preserved because ordinary signing cannot extend it.
+ */
 export const signSafeTransaction = (tx: SafeTransaction, views: string[], privateKey: string, index = 0, isSum = false) => {
   if (!Number.isInteger(index) || index < 0 || index > MaximumEncodingInt) {
     throw new Error(`invalid signer index ${index}`);
@@ -440,12 +445,8 @@ export const signSafeTransaction = (tx: SafeTransaction, views: string[], privat
   if (views.length !== tx.inputs.length) {
     throw new Error(`invalid views length: expected ${tx.inputs.length}, got ${views.length}`);
   }
-  const existing = tx.signatureMap ?? [];
-  if (tx.aggregatedSignature && existing.length > 0) {
-    throw new Error(`invalid signatures map ${existing.length} with aggregated signature`);
-  }
-  if (existing.length > 0 && existing.length !== tx.inputs.length) {
-    throw new Error(`invalid existing signatureMap length: expected ${tx.inputs.length}, got ${existing.length}`);
+  if (tx.aggregatedSignature && tx.signatureMap?.length) {
+    throw new Error(`invalid signatures map ${tx.signatureMap.length} with aggregated signature`);
   }
 
   let y: bigint;
@@ -471,9 +472,7 @@ export const signSafeTransaction = (tx: SafeTransaction, views: string[], privat
     const t = ed.scalar.add(x, y);
     const key = Buffer.from(ed.scalar.toBytes(t));
     const sig = ed.sign(msg, key);
-    const sigs: Record<number, string> = { ...(existing[i] ?? {}) };
-    sigs[index] = sig.toString('hex');
-    signaturesMap.push(sigs);
+    signaturesMap.push({ [index]: sig.toString('hex') });
   }
 
   return encodeSafeTransaction({ ...tx, signatureMap: signaturesMap });

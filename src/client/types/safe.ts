@@ -119,11 +119,13 @@ export interface SafeWithdrawal {
 export interface SafeWithdrawalRecipient {
   amount: string;
   destination: string;
+  mixAddress?: never;
   tag?: string;
 }
 
 export interface SafeMixinRecipient {
   mixAddress: MixAddress;
+  destination?: never;
   amount: string;
 }
 

@@ -15,7 +15,7 @@ import {
   newMixinInvoice,
   parseMixinInvoice,
 } from '../../src/client/utils/invoice';
-import { ExtraSizeGeneralLimit, ExtraSizeStorageCapacity } from '../../src/client/utils/safe';
+import { ExtraSizeGeneralLimit, ExtraSizeStorageCapacity, getRecipientForStorage } from '../../src/client/utils/safe';
 import { XINAssetID } from '../../src/constant';
 import { newHash } from '../../src/client/utils/uniq';
 
@@ -134,6 +134,7 @@ describe('Mixin invoices', () => {
 
     expect(invoice.entries[0].amount).toBe('0.0002');
     expect(isStorageEntry(invoice.entries[0])).toBe(true);
+    expect(isStorageEntry({ ...invoice.entries[0], amount: '2e-4' })).toBe(true);
     expect(isStorageEntry({ ...invoice.entries[0], amount: '0.0001' })).toBe(false);
     expect(isStorageEntry({ ...invoice.entries[0], amount: 'invalid' })).toBe(false);
   });
@@ -162,11 +163,22 @@ describe('Mixin invoices', () => {
     expect(parseMixinInvoice(value)).toBeUndefined();
   });
 
-  it.each(['1e119', '1e1000000', '-1', 'NaN', 'Infinity', `0x${'f'.repeat(2000)}`])('rejects invalid or oversized invoice entry amount: %s', amount => {
+  it.each(['1e', '1E+', '-1e-8', '1e119', '1e1000000', '9'.repeat(120), '-1', 'NaN', 'Infinity', `0x${'f'.repeat(2000)}`])(
+    'rejects invalid or oversized invoice entry amount: %s',
+    amount => {
+      const invoice = newMixinInvoice(recipient) as MixinInvoice;
+      expect(() => attachInvoiceEntry(invoice, entry({ amount }))).toThrow('invalid amount of entry');
+      expect(invoice.entries).toHaveLength(0);
+
+      invoice.entries.push(entry({ amount }));
+      expect(() => getInvoiceString(invoice)).toThrow('invalid amount of entry');
+    },
+  );
+
+  it.each(['0.00000001', '9'.repeat(119) + '.99999999'])('round-trips a decimal invoice amount: %s', amount => {
     const invoice = newMixinInvoice(recipient) as MixinInvoice;
     attachInvoiceEntry(invoice, entry({ amount }));
-
-    expect(() => getInvoiceString(invoice)).toThrow('invalid amount of entry');
+    expect(parseMixinInvoice(getInvoiceString(invoice))?.entries[0].amount).toBe(amount);
   });
 
   it('matches Go bot-api-go-client invoice vectors', () => {
@@ -231,6 +243,35 @@ describe('Mixin invoices', () => {
     const checksum = newHash(Buffer.concat([Buffer.from(MixinInvoicePrefix), payload]));
     return `${MixinInvoicePrefix}${base64RawURLEncode(Buffer.concat([payload, checksum.subarray(0, 4)]))}`;
   };
+
+  it('requires XIN for every entry addressed to the storage recipient', () => {
+    const storage = getRecipientForStorage(Buffer.alloc(512));
+    if (!('mixAddress' in storage)) throw new Error('expected storage address');
+    const invoice = newMixinInvoice(buildMixAddress(storage.mixAddress)) as MixinInvoice;
+    attachInvoiceEntry(invoice, entry({ asset_id: XINAssetID.toUpperCase() }));
+    expect(parseMixinInvoice(getInvoiceString(invoice))?.entries[0].asset_id).toBe(XINAssetID);
+
+    expect(() => attachInvoiceEntry(invoice, entry())).toThrow('storage requires XIN');
+    expect(invoice.entries).toHaveLength(1);
+    invoice.entries.push(entry());
+    expect(() => getInvoiceBuffer(invoice)).toThrow('storage requires XIN');
+
+    // Encode a regular recipient, then restore the storage threshold and checksum.
+    const payload = getInvoiceBuffer({ ...invoice, recipient: { ...invoice.recipient, threshold: 1 } });
+    payload[4] = storage.mixAddress.threshold;
+    expect(parseMixinInvoice(encodeRawInvoice(payload))).toBeUndefined();
+  });
+
+  it('rejects a checksummed invoice with invalid XIN member keys', () => {
+    const member = getMainnetAddressFromSeed(Buffer.alloc(64, 2));
+    const address = buildMixAddress({ version: 2, threshold: 1, xinMembers: [member], uuidMembers: [] });
+    const invoice = newMixinInvoice(address) as MixinInvoice;
+    attachInvoiceEntry(invoice, entry());
+    const payload = getInvoiceBuffer(invoice);
+    // The invoice header and MIX header are three bytes each, followed by the spend key.
+    payload.fill(0, 6, 38);
+    expect(parseMixinInvoice(encodeRawInvoice(payload))).toBeUndefined();
+  });
 
   it('rejects oversized recipient fields before base58 encoding', () => {
     const buildOversizedInvoice = (recipientLength: number) => {
@@ -351,19 +392,37 @@ describe('Mixin invoices', () => {
     expect(parsedXinInvoice.entries).toHaveLength(1);
   });
 
-  // Ported from bot-api-go-client/invoice_test.go (TestInvoiceRejectsInvalidAmount)
-  it('rejects invoices containing an invalid entry amount', () => {
-    const id = '00000000-0000-4000-a000-000000000001';
-    const uuidRecipient = buildMixAddress({ version: 2, uuidMembers: [id], xinMembers: [], threshold: 1 });
-    const invoice = newMixinInvoice(uuidRecipient) as MixinInvoice;
-    attachInvoiceEntry(invoice, entry({ trace_id: id, amount: '1' }));
+  // Use a raw amount field so the SDK encoder cannot normalize the input before decoding.
+  const rawInvoiceWithAmount = (amount: string) => {
+    const invoice = newMixinInvoice(recipient) as MixinInvoice;
+    attachInvoiceEntry(invoice, entry());
 
     const payload = Buffer.from(getInvoiceBuffer(invoice));
     const idx = payload.indexOf(Buffer.from('1.00000000'));
     expect(idx).not.toBe(-1);
-    payload[idx] = 'x'.charCodeAt(0);
+    const modified = Buffer.concat([payload.subarray(0, idx - 1), Buffer.from([amount.length]), Buffer.from(amount), payload.subarray(idx + '1.00000000'.length)]);
 
-    expect(parseMixinInvoice(encodeRawInvoice(payload))).toBeUndefined();
+    return encodeRawInvoice(modified);
+  };
+
+  it.each([
+    ['1e0', '1.00000000'],
+    ['1E+2', '100.00000000'],
+    ['1e-8', '0.00000001'],
+    ['1e-9', '0.00000000'],
+    ['1e118', '1' + '0'.repeat(118) + '.00000000'],
+  ])('normalizes scientific notation like Go on invoice encode and decode: %s', (amount, expected) => {
+    const invoice = newMixinInvoice(recipient) as MixinInvoice;
+    attachInvoiceEntry(invoice, entry({ amount }));
+    expect(getInvoiceString(invoice)).toBe(rawInvoiceWithAmount(expected));
+
+    const parsed = parseMixinInvoice(rawInvoiceWithAmount(amount)) as MixinInvoice;
+    expect(parsed.entries[0].amount).toBe(expected);
+    expect(getInvoiceString(parsed)).toBe(getInvoiceString(invoice));
+  });
+
+  it.each(['x.00000000', '1e-', '1.0000e119', '9'.repeat(120)])('rejects an invalid amount in a checksummed invoice: %s', amount => {
+    expect(parseMixinInvoice(rawInvoiceWithAmount(amount))).toBeUndefined();
   });
 
   // Ported from bot-api-go-client/invoice_1_test.go (TestMixinInvoice2)
