@@ -163,12 +163,24 @@ describe('safe transaction utilities', () => {
     const utxo = output('unspent', '1', 1);
     const address = getMainnetAddressFromSeed(Buffer.alloc(64, 1));
 
-    // XIN mainnet recipients must have 1 <= threshold <= 64 (allowing threshold > total, e.g. 64-of-1 storage).
-    for (const threshold of [-1, 0, 1.5, NaN, Infinity, 65, 255]) {
+    const other = getMainnetAddressFromSeed(Buffer.alloc(64, 2));
+    for (const threshold of [-1, 0, 1.5, 2, 63, NaN, Infinity, 65, 255]) {
       expect(() => buildSafeTransactionRecipient([address], threshold, '1')).toThrow('invalid threshold');
     }
     const storageStyleRecipient = buildSafeTransactionRecipient([address], 64, '1');
-    const transaction = buildSafeTransaction([utxo], [storageStyleRecipient], [validGhost], Buffer.alloc(0));
+    const xinInput = { ...utxo, kernel_asset_id: xinAsset };
+    expect(() => buildSafeTransactionRecipient([other], 64, '1')).toThrow('invalid threshold');
+    expect(() => buildSafeTransactionRecipient([address, other], 64, '1')).toThrow('invalid threshold');
+    expect(() => buildSafeTransactionRecipient([address, other], 2, '1')).not.toThrow();
+    expect(() => buildSafeTransaction([utxo], [storageStyleRecipient], [validGhost], Buffer.alloc(0))).toThrow('storage requires XIN');
+    for (const [member, threshold] of [
+      [address, 2],
+      [other, 64],
+    ] as const) {
+      const recipient = { amount: '1', mixAddress: { version: 2, threshold, uuidMembers: [], xinMembers: [member] } };
+      expect(() => buildSafeTransaction([xinInput], [recipient], [validGhost], Buffer.alloc(0))).toThrow('invalid threshold');
+    }
+    const transaction = buildSafeTransaction([xinInput], [storageStyleRecipient], [validGhost], Buffer.alloc(0));
     expect(transaction.outputs).toEqual([
       {
         type: OutputTypeScript,
@@ -333,9 +345,9 @@ describe('safe transaction utilities', () => {
 
     expect(buildSafeTransaction([input], recipients, ghosts, extra).extra).toEqual(extra);
     expect(() => buildSafeTransaction([input], recipients, ghosts, Buffer.alloc(extra.length + 1))).toThrow('extra data is too long');
-    expect(() => buildSafeTransaction([output('unspent', '1', 0)], recipients, ghosts, extra)).toThrow('extra data is too long');
+    expect(() => buildSafeTransaction([output('unspent', '1', 0)], recipients, ghosts, extra)).toThrow('storage requires XIN');
     const secondAddr = getMainnetAddressFromSeed(Buffer.alloc(64, 2));
-    const multiRecipient = buildSafeTransactionRecipient([getMainnetAddressFromSeed(Buffer.alloc(64, 1)), secondAddr], 64, '0.0002');
+    const multiRecipient = buildSafeTransactionRecipient([getMainnetAddressFromSeed(Buffer.alloc(64, 1)), secondAddr], 2, '0.0002');
     const multiKey = { mask: validMask, keys: [testPublicKey(4), testPublicKey(5)] };
     expect(() => buildSafeTransaction([input], [normal, storage, multiRecipient], [ghosts[0], ghosts[1], multiKey], extra)).toThrow('extra data is too long');
     const oversized = { ...storage, amount: '750000.00000001' };

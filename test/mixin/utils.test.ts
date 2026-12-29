@@ -1,4 +1,5 @@
 import { v4 as uuid } from 'uuid';
+import { XINAssetID } from '../../src/constant';
 import type { MixinInvoice } from '../../src/client/types/invoice';
 import { signAccessToken } from '../../src/client/utils/auth';
 import { base64RawURLEncode, base64RawURLDecode } from '../../src/client/utils/base64';
@@ -148,23 +149,39 @@ describe('Tests for utils', () => {
     const parsedStorage = parseMixAddress(storageMixAddress);
     expect(parsedStorage).toEqual(storageRecipient.mixAddress);
 
-    const go64Of1 = parseMixAddress('MIXSK624cFT3CXbbjYxU17CeYWCwj6CZgkp2VsfiRsDMXw4MzpfYKPKKYwLmfDby2z85MLAbSWZbAB1dfPetCxUf7vwwJnToaG8');
-    expect(go64Of1).not.toBeUndefined();
-    expect(go64Of1!.version).toBe(2);
-    expect(go64Of1!.threshold).toBe(64);
-    expect(go64Of1!.xinMembers).toHaveLength(1);
+    // A one-member MIX address with threshold 64 must name the storage recipient.
+    const nonStorage = 'MIXSK624cFT3CXbbjYxU17CeYWCwj6CZgkp2VsfiRsDMXw4MzpfYKPKKYwLmfDby2z85MLAbSWZbAB1dfPetCxUf7vwwJnToaG8';
+    expect(parseMixAddress(nonStorage)).toBeUndefined();
+    expect(() => buildMixinOneSafePaymentUri({ mixAddress: nonStorage })).toThrow('fail to get payment destination address');
+    const other = getMainnetAddressFromSeed(Buffer.alloc(64, 2));
+    expect(() => buildMixAddress({ version: 2, uuidMembers: [], xinMembers: [other], threshold: 64 })).toThrow('invalid threshold');
+    expect(() => buildMixinOneSafePaymentUri({ xinMembers: [other], threshold: 2 })).toThrow('invalid threshold');
 
     const zeroThresholdMix = getMixAddressStringFromBuffer(Buffer.concat([Buffer.from([2, 0, 1]), Buffer.alloc(16)]));
     expect(parseMixAddress(zeroThresholdMix)).toBeUndefined();
 
     const xinMember = getMainnetAddressFromSeed(Buffer.alloc(64).fill(1));
-    for (const threshold of [-1, 0, 1.5, NaN, Infinity, 65, 256]) {
+    for (const threshold of [-1, 0, 1.5, 2, 63, NaN, Infinity, 65, 256]) {
       expect(() => buildMixAddress({ version: 2, uuidMembers: [], xinMembers: [xinMember], threshold })).toThrow('invalid threshold');
     }
     const over64UUIDs = Array.from({ length: 65 }, () => '67a87828-18f5-46a1-b6cc-c72a97a77c43');
     const over64Xins = Array.from({ length: 65 }, () => xinMember);
     expect(() => buildMixAddress({ version: 2, uuidMembers: over64UUIDs, xinMembers: [], threshold: 1 })).toThrow('invalid members length');
     expect(() => buildMixAddress({ version: 2, uuidMembers: [], xinMembers: over64Xins, threshold: 1 })).toThrow('invalid members length');
+  });
+
+  test('only allows XIN payments to the storage recipient', () => {
+    const storage = getRecipientForStorage(Buffer.alloc(512));
+    if (!('mixAddress' in storage)) throw new Error('expected storage address');
+    const { xinMembers, threshold } = storage.mixAddress;
+    const mixAddress = buildMixAddress(storage.mixAddress);
+    for (const destination of [{ mixAddress }, { xinMembers, threshold }]) {
+      expect(() => buildMixinOneSafePaymentUri(destination)).toThrow('storage requires XIN');
+      expect(() => buildMixinOneSafePaymentUri({ ...destination, asset: 'c6d0c728-2624-429b-8e0d-d9d19b6592fa' })).toThrow('storage requires XIN');
+      expect(() => buildMixinOneSafePaymentUri({ ...destination, asset: XINAssetID, inscription: 'ab'.repeat(32) })).toThrow('storage requires XIN');
+      const uri = buildMixinOneSafePaymentUri({ ...destination, asset: XINAssetID });
+      expect(new URL(uri).pathname).toBe(`/pay/${mixAddress}`);
+    }
   });
 
   test('rejects fractional thresholds in payment URIs', () => {
@@ -351,13 +368,9 @@ describe('Tests for utils', () => {
     expect(parseMixAddressBuffer(Buffer.from([MixAddressVersion, 1, 0]))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 1, 65]), Buffer.alloc(65 * 16)]))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 1, 2]), Buffer.alloc(16)]))).toBeUndefined();
-    // Matches Go SDK NewMixAddressFromBytesUnchecked: decoding allows threshold > total while UUID construction rejects it.
-    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 2, 1]), Buffer.alloc(16)]))).toMatchObject({
-      version: MixAddressVersion,
-      threshold: 2,
-      uuidMembers: ['00000000-0000-0000-0000-000000000000'],
-      xinMembers: [],
-    });
+    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 2, 1]), Buffer.alloc(16)]))).toBeUndefined();
+    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 64, 1]), Buffer.alloc(16)]))).toBeUndefined();
+    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 2, 1]), Buffer.alloc(64)]))).toBeUndefined();
     expect(parseMixAddress('invalid')).toBeUndefined();
     expect(() =>
       buildMixAddress({

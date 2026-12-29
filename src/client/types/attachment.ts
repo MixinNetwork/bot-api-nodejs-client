@@ -10,6 +10,7 @@ export type AttachmentUploadData = File | Blob | Buffer | Uint8Array | ArrayBuff
 
 export interface AttachmentUploadOptions {
   timeout?: number;
+  /** Overrides the File or Blob MIME type. Defaults to application/octet-stream for untyped data. */
   contentType?: string;
   signal?: AbortSignal;
 }

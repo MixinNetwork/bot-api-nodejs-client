@@ -142,7 +142,7 @@ describe('Tests for safe', () => {
           version: 2,
           xinMembers: [addr1, addr2],
           uuidMembers: [],
-          threshold: 64,
+          threshold: 2,
         },
         amount: '0.0001',
       },

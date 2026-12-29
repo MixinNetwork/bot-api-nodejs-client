@@ -3,7 +3,8 @@ import { stringify, parse } from 'uuid';
 import type { MixAddress } from '../types';
 import { newHash } from './uniq';
 import { checkPublicKey, newKeyFromSeed, publicFromPrivate } from './ed25519';
-import { MaxMembers, MaxThreshold } from './multisigs';
+import { MaxMembers } from './multisigs';
+import { isValidRecipientThreshold } from './recipient';
 
 export const MainAddressPrefix = 'XIN';
 export const MixAddressPrefix = 'MIX';
@@ -60,37 +61,24 @@ export const parseMixAddressBuffer = (payload: Buffer | Uint8Array): MixAddress 
   const threshold = payload.at(1);
   const total = payload.at(2);
   if (version !== MixAddressVersion) return undefined;
-  if (!threshold || threshold > MaxThreshold || !total || total > MaxMembers) return undefined;
+  if (!threshold || !total || total > MaxMembers) return undefined;
 
   const memberData = payload.subarray(3);
-  const members: string[] = [];
+  const ma: MixAddress = { version, threshold, uuidMembers: [], xinMembers: [] };
   if (memberData.length === total * 16) {
     for (let i = 0; i < total; i++) {
       const id = stringify(memberData, 16 * i);
-      members.push(id);
+      ma.uuidMembers.push(id);
     }
-    return {
-      version,
-      uuidMembers: members,
-      xinMembers: [],
-      threshold,
-    };
-  }
-  if (memberData.length === total * 64) {
+  } else if (memberData.length === total * 64) {
     for (let i = 0; i < total; i++) {
       const pub = memberData.subarray(64 * i, 64 * (i + 1));
-      const addr = getMainnetAddressFromPublic(Buffer.from(pub));
-      members.push(addr);
+      ma.xinMembers.push(getMainnetAddressFromPublic(Buffer.from(pub)));
     }
-    return {
-      version,
-      uuidMembers: [],
-      xinMembers: members,
-      threshold,
-    };
+  } else {
+    return undefined;
   }
-
-  return undefined;
+  return isValidRecipientThreshold(ma) ? ma : undefined;
 };
 
 export const parseMixAddress = (address: string): MixAddress | undefined => {
@@ -125,8 +113,7 @@ export const getMixAddressBuffer = (ma: MixAddress) => {
   if (members.length === 0 || members.length > MaxMembers) {
     throw new Error(`invalid members length: ${members.length}`);
   }
-  const maxThreshold = isUUID ? members.length : MaxThreshold;
-  if (!Number.isInteger(ma.threshold) || ma.threshold < 1 || ma.threshold > maxThreshold) {
+  if (!isValidRecipientThreshold(ma)) {
     throw new Error(`invalid threshold: ${ma.threshold}`);
   }
 

@@ -167,6 +167,8 @@ describe('UTXO client', () => {
     };
     const seedHex = '33'.repeat(32);
     const expandedHex = `${seedHex}${'44'.repeat(32)}`;
+    const invalid = { ...xinRecipient, mixAddress: { ...xinRecipient.mixAddress, threshold: 2 } };
+    await expect(client.ghostKey([invalid], 'trace-id', seedHex)).rejects.toThrow('invalid threshold');
     const fromSeed = await client.ghostKey([xinRecipient], 'trace-id', seedHex);
     const fromExpanded = await client.ghostKey([xinRecipient], 'trace-id', expandedHex);
     expect(fromExpanded).toEqual(fromSeed);

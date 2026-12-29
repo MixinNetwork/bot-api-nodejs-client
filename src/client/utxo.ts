@@ -16,6 +16,7 @@ import { blake3Hash, deriveGhostPublicKey, getPublicFromMainnetAddress, getTotal
 import { buildClient } from './utils/client';
 import { edwards25519 as ed, newKeyFromSeed } from './utils/ed25519';
 import { uuidOrHashParam } from './utils/path';
+import { isValidRecipientThreshold } from './utils/recipient';
 
 export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
   outputs: (params: OutputsRequest): Promise<UtxoOutput[]> =>
@@ -117,6 +118,7 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
       if ('destination' in r) return;
 
       const ma = r.mixAddress;
+      if (!isValidRecipientThreshold(ma)) throw new Error(`invalid threshold: ${ma.threshold}`);
       const seedHash = blake3Hash(Buffer.concat([traceHash, Buffer.from(integerToBytes(i))]));
       if (ma.xinMembers.length) {
         const privHash = blake3Hash(Buffer.concat([seedHash, privSpend!]));

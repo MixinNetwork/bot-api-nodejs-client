@@ -19,8 +19,10 @@ import type {
   NetworkChainResponse,
   NetworkPriceResponse,
   NetworkSnapshotResponse,
+  SafeAsset,
   SafePendingDepositResponse,
   SafeSnapshot,
+  SafeWithdrawalFee,
   SequencerTransactionRequest,
 } from '../../src/client/types';
 import { base64RawURLDecode } from '../../src/client/utils/base64';
@@ -229,6 +231,25 @@ describe('API clients', () => {
         pin_base64: expect.stringMatching(/^[A-Za-z0-9_-]+$/),
       }),
     );
+  });
+
+  it('matches Go Asset and AssetFee for Safe asset queries', async () => {
+    const asset: Pick<SafeAsset, 'type' | 'amount' | 'fee' | 'reserve' | 'snapshots_count' | 'capitalization' | 'liquidity' | 'level'> = {
+      type: 'asset',
+      amount: '1',
+      fee: '0.01',
+      reserve: '100',
+      snapshots_count: 2,
+      capitalization: 42.5,
+      liquidity: '20',
+      level: 1,
+    };
+    const fee: SafeWithdrawalFee = { type: 'withdrawal_fee', asset_id: id, amount: '0.01' };
+    const get = vi.fn().mockResolvedValueOnce(asset).mockResolvedValueOnce([fee]);
+    const client = SafeKeystoreClient({ get } as unknown as AxiosInstance, keystore);
+    await expect(client.fetchAsset(id)).resolves.toEqual(asset);
+    await expect(client.fetchFee(id, 'destination')).resolves.toEqual([fee]);
+    expect(get).toHaveBeenLastCalledWith(`/safe/assets/${id}/fees`, { params: { destination: 'destination' } });
   });
 
   it('aligns response TypeScript interfaces with Mixin API wire schemas', () => {

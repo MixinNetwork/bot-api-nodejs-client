@@ -16,22 +16,28 @@ const uploadBody = (file: AttachmentUploadData) => {
 export const AttachmentKeystoreClient = (axiosInstance: AxiosInstance) => {
   const createAttachment = (): Promise<AttachmentResponse> => axiosInstance.post<unknown, AttachmentResponse>(`/attachments`);
 
-  const uploadAttachmentTo = (uploadURL: string, file: AttachmentUploadData, options: AttachmentUploadOptions = {}): Promise<any> =>
-    axios.create()({
+  const uploadAttachmentTo = (uploadURL: string, file: AttachmentUploadData, options: AttachmentUploadOptions = {}) => {
+    const blob = typeof Blob !== 'undefined' && file instanceof Blob ? file : undefined;
+    const contentType = options.contentType?.trim() || blob?.type || 'application/octet-stream';
+    // Axios's Node adapter replaces Content-Type with the Blob's type, including for File.
+    const data = blob && blob.type !== contentType ? blob.slice(0, blob.size, contentType) : uploadBody(file);
+
+    return axios.create()({
       url: uploadURL,
       method: 'PUT',
       // Axios's Node HTTP adapter only accepts Node streams. Fetch can stream Web bodies directly.
       ...(typeof ReadableStream !== 'undefined' && file instanceof ReadableStream ? { adapter: 'fetch' } : {}),
-      data: uploadBody(file),
+      data,
       headers: {
         'x-amz-acl': 'public-read',
-        'Content-Type': options.contentType ?? 'application/octet-stream',
+        'Content-Type': contentType,
       },
       timeout: options.timeout ?? DefaultAttachmentUploadTimeout,
       signal: options.signal,
       maxContentLength: DefaultAttachmentMaxBytes,
       maxBodyLength: DefaultAttachmentMaxBytes,
     });
+  };
 
   return {
     /** Get a specific attachment by attachmentID */

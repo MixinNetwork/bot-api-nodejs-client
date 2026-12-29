@@ -8,8 +8,9 @@ import { Decoder } from './decoder';
 import { formatUnits, IntegerPrecision, MaximumEncodingInt, parseInteger } from './amount';
 import { base64RawURLEncode } from './base64';
 import { TIPBodyForSequencerRegister } from './tip';
-import { getPublicFromMainnetAddress, buildMixAddress, parseMixAddress, getMainnetAddressFromSeed, MainAddressPrefix } from './address';
-import { encodeScript, MaxMembers, MaxThreshold } from './multisigs';
+import { getPublicFromMainnetAddress, buildMixAddress, parseMixAddress, MainAddressPrefix } from './address';
+import { encodeScript, MaxMembers } from './multisigs';
+import { isStorageRecipient, isValidRecipientThreshold, StorageAddress, StorageThreshold } from './recipient';
 import { hashParam, isHash } from './path';
 import { signTipBody } from './pin';
 import { blake3Hash, newHash, sha512Hash } from './uniq';
@@ -26,7 +27,6 @@ export const ExtraStoragePriceStep = '0.0001';
 // The kernel's crypto.Sha256Hash uses SHA3-256 for asset IDs.
 const XINAssetHash = newHash(Buffer.from(XINAssetID)).toString('hex');
 const XINAssetCapacity = '750000';
-const StorageThreshold = 64;
 // The kernel limits the full wire transaction, including signatures, independently of extra capacity.
 const TransactionMaximumSize = 4 * 1024 * 1024;
 
@@ -44,25 +44,33 @@ export const OutputTypeWithdrawalSubmit = 0xa1;
  */
 export const buildMixinOneSafePaymentUri = (params: PaymentParams) => {
   let address = '';
+  let recipient: MixAddress | undefined;
   if (params.uuid && validate(params.uuid)) {
     address = params.uuid;
   } else if (params.mainnetAddress && getPublicFromMainnetAddress(params.mainnetAddress)) {
     address = params.mainnetAddress;
-  } else if (params.mixAddress && parseMixAddress(params.mixAddress)) {
-    address = params.mixAddress;
-  } else if (params.xinMembers?.length || params.uuidMembers?.length) {
+  } else if (params.mixAddress) {
+    recipient = parseMixAddress(params.mixAddress);
+    if (recipient) address = params.mixAddress;
+  }
+  if (!address && (params.xinMembers?.length || params.uuidMembers?.length)) {
     if (params.xinMembers?.length && params.uuidMembers?.length) {
       throw new Error('cannot specify both xinMembers and uuidMembers');
     }
     if (params.threshold === undefined) {
       throw new Error('invalid threshold: undefined');
     }
-    address = buildMixAddress({
+    recipient = {
       version: 2,
       xinMembers: params.xinMembers ?? [],
       uuidMembers: params.uuidMembers ?? [],
       threshold: params.threshold,
-    });
+    };
+    address = buildMixAddress(recipient);
+  }
+  if (recipient && isStorageRecipient(recipient)) {
+    const asset = params.asset?.toLowerCase();
+    if ((asset !== XINAssetID && asset !== XINAssetHash) || params.inscription || params.inscriptionCollection) throw new Error('storage requires XIN');
   }
   if (!address) throw new Error('fail to get payment destination address');
 
@@ -155,7 +163,6 @@ export const getUnspentOutputsForRecipients = (outputs: SafeUtxoOutput[], rs: Sa
 export const buildSafeTransactionRecipient = (members: string[], threshold: number, amount: string): SafeTransactionRecipient => {
   if (members.length === 0) throw new Error('empty members to build safe transaction recipient');
   if (members.length > MaxMembers) throw new Error(`too many members: ${members.length}`);
-  if (!Number.isInteger(threshold) || threshold < 1 || threshold > MaxThreshold) throw new Error(`invalid threshold: ${threshold}`);
 
   const mixAddress = {
     version: 2,
@@ -165,12 +172,10 @@ export const buildSafeTransactionRecipient = (members: string[], threshold: numb
   } as MixAddress;
 
   if (members.every(m => m.startsWith(MainAddressPrefix) && getPublicFromMainnetAddress(m))) mixAddress.xinMembers = members;
-  if (members.every(m => validate(m))) {
-    if (threshold > members.length) throw new Error(`invalid threshold: ${threshold}`);
-    mixAddress.uuidMembers = members;
-  }
+  if (members.every(m => validate(m))) mixAddress.uuidMembers = members;
   if (mixAddress.uuidMembers.length === 0 && mixAddress.xinMembers.length === 0) throw new Error('empty members to build safe transaction recipient');
 
+  if (!isValidRecipientThreshold(mixAddress)) throw new Error(`invalid threshold: ${threshold}`);
   return {
     mixAddress,
     amount,
@@ -391,12 +396,8 @@ export const buildSafeTransaction = (
       throw new Error(`too many members: ${memberCount}`);
     }
     const { threshold } = r.mixAddress;
-    if (!Number.isInteger(threshold) || threshold < 1 || threshold > MaxThreshold) {
-      throw new Error(`invalid threshold: ${threshold}`);
-    }
-    if (r.mixAddress.uuidMembers.length > 0 && threshold > r.mixAddress.uuidMembers.length) {
-      throw new Error(`invalid threshold: ${threshold}`);
-    }
+    if (!isValidRecipientThreshold(r.mixAddress)) throw new Error(`invalid threshold: ${threshold}`);
+    if (isStorageRecipient(r.mixAddress) && asset !== XINAssetHash) throw new Error('storage requires XIN');
     const ghost = gs[i];
     if (!ghost || memberCount === 0 || !Array.isArray(ghost.keys) || ghost.keys.length !== memberCount) throw new Error('invalid ghost key for normal outputs');
     const mask = hashParam(ghost.mask).toLowerCase();
@@ -487,15 +488,5 @@ export const estimateStorageCost = (extra: Buffer) => {
 
 export const getRecipientForStorage = (extra: Buffer) => {
   const amount = estimateStorageCost(extra).toString();
-  const addr = getMainnetAddressFromSeed(Buffer.alloc(64).fill(1));
-  const mixAddress = {
-    version: 2,
-    xinMembers: [addr],
-    uuidMembers: [],
-    threshold: StorageThreshold,
-  } as MixAddress;
-  return {
-    amount,
-    mixAddress,
-  } as SafeTransactionRecipient;
+  return buildSafeTransactionRecipient([StorageAddress], StorageThreshold, amount);
 };
