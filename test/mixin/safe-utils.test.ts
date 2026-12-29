@@ -124,22 +124,48 @@ describe('safe transaction utilities', () => {
     expect(transaction.references).toEqual(['dd'.repeat(32)]);
   });
 
-  it('builds zero-threshold outputs for mainnet recipients', () => {
+  it('enforces threshold bounds for UUID and mainnet recipients while supporting 64-of-1 storage outputs', () => {
     const utxo = output('unspent', '1', 1);
     const address = getMainnetAddressFromSeed(Buffer.alloc(64, 1));
-    const recipient = buildSafeTransactionRecipient([address], 0, '1');
 
-    const transaction = buildSafeTransaction([utxo], [recipient], [validGhost], Buffer.alloc(0));
-
+    // XIN mainnet recipients must have 1 <= threshold <= 64 (allowing threshold > total, e.g. 64-of-1 storage).
+    for (const threshold of [-1, 0, 1.5, NaN, Infinity, 65, 255]) {
+      expect(() => buildSafeTransactionRecipient([address], threshold, '1')).toThrow('invalid threshold');
+    }
+    const storageStyleRecipient = buildSafeTransactionRecipient([address], 64, '1');
+    const transaction = buildSafeTransaction([utxo], [storageStyleRecipient], [validGhost], Buffer.alloc(0));
     expect(transaction.outputs).toEqual([
       {
         type: OutputTypeScript,
         amount: '1',
         keys: validGhost.keys,
         mask: validGhost.mask,
-        script: 'fffe00',
+        script: 'fffe40',
       },
     ]);
+
+    // UUID recipients must satisfy 1 <= threshold <= min(members.length, 64).
+    for (const threshold of [-1, 0, 1.5, NaN, 2, 65]) {
+      expect(() => buildSafeTransactionRecipient([userID], threshold, '1')).toThrow('invalid threshold');
+    }
+    const over64UUIDs = Array.from({ length: 65 }, () => userID);
+    const over64Xins = Array.from({ length: 65 }, () => address);
+    expect(() => buildSafeTransactionRecipient(over64UUIDs, 1, '1')).toThrow('too many members');
+    expect(() => buildSafeTransactionRecipient(over64Xins, 1, '1')).toThrow('too many members');
+
+    // buildSafeTransaction also validates hand-constructed MixAddress thresholds and member counts.
+    expect(() =>
+      buildSafeTransaction([utxo], [{ amount: '1', mixAddress: { version: 2, threshold: 1, uuidMembers: over64UUIDs, xinMembers: [] } }], [validGhost], Buffer.alloc(0)),
+    ).toThrow('too many members');
+    expect(() =>
+      buildSafeTransaction([utxo], [{ amount: '1', mixAddress: { version: 2, threshold: 0, uuidMembers: [], xinMembers: [address] } }], [validGhost], Buffer.alloc(0)),
+    ).toThrow('invalid threshold');
+    expect(() =>
+      buildSafeTransaction([utxo], [{ amount: '1', mixAddress: { version: 2, threshold: 65, uuidMembers: [], xinMembers: [address] } }], [validGhost], Buffer.alloc(0)),
+    ).toThrow('invalid threshold');
+    expect(() =>
+      buildSafeTransaction([utxo], [{ amount: '1', mixAddress: { version: 2, threshold: 2, uuidMembers: [userID], xinMembers: [] } }], [validGhost], Buffer.alloc(0)),
+    ).toThrow('invalid threshold');
   });
 
   it('round-trips a full safe transaction through encoding', () => {

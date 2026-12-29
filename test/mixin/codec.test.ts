@@ -415,12 +415,14 @@ describe('transaction codec', () => {
 
 describe('legacy multisig utilities', () => {
   it('encodes valid thresholds and rejects invalid thresholds', () => {
-    expect(encodeScript(0)).toBe('fffe00');
     expect(encodeScript(1)).toBe('fffe01');
-    expect(encodeScript(255)).toBe('fffeff');
+    expect(encodeScript(64)).toBe('fffe40');
+    expect(() => encodeScript(0)).toThrow('INVALID THRESHOLD');
     expect(() => encodeScript(-1)).toThrow('INVALID THRESHOLD');
+    expect(() => encodeScript(65)).toThrow('INVALID THRESHOLD');
     expect(() => encodeScript(256)).toThrow('INVALID THRESHOLD');
     expect(() => encodeScript(1.5)).toThrow('INVALID THRESHOLD');
+    expect(() => encodeScript(NaN)).toThrow('INVALID THRESHOLD');
   });
 
   it('sums output amounts without floating point loss', () => {

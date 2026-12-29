@@ -3,6 +3,7 @@ import { stringify, parse } from 'uuid';
 import type { MixAddress } from '../types';
 import { newHash } from './uniq';
 import { checkPublicKey, newKeyFromSeed, publicFromPrivate } from './ed25519';
+import { MaxMembers, MaxThreshold } from './multisigs';
 
 export const MainAddressPrefix = 'XIN';
 export const MixAddressPrefix = 'MIX';
@@ -59,7 +60,7 @@ export const parseMixAddressBuffer = (payload: Buffer | Uint8Array): MixAddress 
   const threshold = payload.at(1);
   const total = payload.at(2);
   if (version !== MixAddressVersion) return undefined;
-  if (!threshold || !total || total > 64) return undefined;
+  if (!threshold || threshold > MaxThreshold || !total || total > MaxMembers) return undefined;
 
   const memberData = payload.subarray(3);
   const members: string[] = [];
@@ -121,10 +122,10 @@ export const getMixAddressBuffer = (ma: MixAddress) => {
   }
   const isUUID = ma.uuidMembers.length > 0;
   const members = isUUID ? ma.uuidMembers : ma.xinMembers;
-  if (members.length === 0 || members.length > 255) {
+  if (members.length === 0 || members.length > MaxMembers) {
     throw new Error(`invalid members length: ${members.length}`);
   }
-  const maxThreshold = isUUID ? members.length : 255;
+  const maxThreshold = isUUID ? members.length : MaxThreshold;
   if (!Number.isInteger(ma.threshold) || ma.threshold < 1 || ma.threshold > maxThreshold) {
     throw new Error(`invalid threshold: ${ma.threshold}`);
   }

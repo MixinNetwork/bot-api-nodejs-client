@@ -1,7 +1,8 @@
 import type { AxiosInstance } from 'axios';
 import type Keystore from './types/keystore';
-import type { MultisigAction, MultisigInitAction, MultisigRequest, MultisigUtxoResponse, MultisigRequestResponse, SafeMultisigsResponse, TransactionRequest } from './types';
-import { signEd25519PIN } from './utils/pin';
+import type { MultisigInitAction, MultisigRequest, MultisigUtxoResponse, MultisigRequestResponse, SafeMultisigsResponse, TransactionRequest } from './types';
+import { MaxMembers, MaxThreshold } from './utils/multisigs';
+import { getSignMultisigTipBody, getUnlockMultisigTipBody, isSpendPrivateSum, signEd25519PIN, signTipBody } from './utils/pin';
 import { hashMembers } from './utils/uniq';
 import { buildClient } from './utils/client';
 import { uuidOrHashParam, uuidParam } from './utils/path';
@@ -15,9 +16,11 @@ import { uuidOrHashParam, uuidParam } from './utils/path';
  * Docs: https://developers.mixin.one/docs/api/multisigs/request
  */
 export const MultisigKeystoreClient = (axiosInstance: AxiosInstance, keystore: Keystore) => {
-  const initMultisig = async (pin: string, requestID: string, action: MultisigAction): Promise<MultisigRequestResponse> => {
+  const submitMultisigAction = async (pin: string, requestID: string, action: MultisigInitAction): Promise<MultisigRequestResponse> => {
     uuidParam(requestID, 'request');
-    const encrypted = signEd25519PIN(pin, keystore);
+    const msg = action === 'sign' ? getSignMultisigTipBody(requestID) : getUnlockMultisigTipBody(requestID);
+    const signedTipPin = signTipBody(pin, msg, isSpendPrivateSum(keystore));
+    const encrypted = signEd25519PIN(signedTipPin, keystore);
     return axiosInstance.post<unknown, MultisigRequestResponse>(`/multisigs/requests/${requestID}/${action}`, { pin_base64: encrypted });
   };
 
@@ -25,7 +28,9 @@ export const MultisigKeystoreClient = (axiosInstance: AxiosInstance, keystore: K
     /** Get signature outputs, if an account participates in it */
     outputs: (params: MultisigRequest): Promise<MultisigUtxoResponse[]> => {
       const { members, threshold } = params;
-      if (members.length === 0 || threshold < 1 || threshold > members.length) return Promise.reject(new Error('Invalid threshold or members'));
+      if (members.length === 0 || members.length > MaxMembers || !Number.isInteger(threshold) || threshold < 1 || threshold > members.length || threshold > MaxThreshold) {
+        return Promise.reject(new Error('Invalid threshold or members'));
+      }
 
       const hashedParams = {
         ...params,
@@ -39,13 +44,14 @@ export const MultisigKeystoreClient = (axiosInstance: AxiosInstance, keystore: K
       axiosInstance.post<unknown, MultisigRequestResponse>(`/multisigs/requests`, { action, raw }),
 
     /** Initiate or participate in signing */
-    sign: (pin: string, requestID: string): Promise<MultisigRequestResponse> => initMultisig(pin, requestID, 'sign'),
+    sign: (pin: string, requestID: string): Promise<MultisigRequestResponse> => submitMultisigAction(pin, requestID, 'sign'),
 
     /** Cancel my signature before the multisig finish */
-    unlock: (pin: string, requestID: string): Promise<MultisigRequestResponse> => initMultisig(pin, requestID, 'unlock'),
+    unlock: (pin: string, requestID: string): Promise<MultisigRequestResponse> => submitMultisigAction(pin, requestID, 'unlock'),
 
     /** Cancel my multisig request */
-    cancel: (pin: string, requestID: string): Promise<MultisigRequestResponse> => initMultisig(pin, requestID, 'cancel'),
+    cancel: async (requestID: string): Promise<MultisigRequestResponse> =>
+      axiosInstance.post<unknown, MultisigRequestResponse>(`/multisigs/requests/${uuidParam(requestID, 'request')}/cancel`),
 
     createSafeMultisigs: (params: TransactionRequest[]): Promise<SafeMultisigsResponse[]> => axiosInstance.post<unknown, SafeMultisigsResponse[]>('/safe/multisigs', params),
 

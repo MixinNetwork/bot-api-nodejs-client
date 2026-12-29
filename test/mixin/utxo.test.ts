@@ -34,18 +34,64 @@ describe('UTXO client', () => {
     });
   });
 
-  it('sums only the safe outputs returned by the API', async () => {
-    const outputs = [
-      { output_id: 'out-1', amount: '0.1' },
-      { output_id: 'out-2', amount: '0.2' },
+  it('paginates, deduplicates, omits empty members, and formats dust balances in safeAssetBalance', async () => {
+    const singlePageOutputs = [
+      { output_id: 'out-1', amount: '0.1', sequence: 1 },
+      { output_id: 'out-2', amount: '0.2', sequence: 2 },
     ] as SafeUtxoOutput[];
-    const get = vi.fn().mockResolvedValue(outputs);
+    const get = vi.fn().mockResolvedValue(singlePageOutputs);
     const client = UtxoKeystoreClient({ get } as unknown as AxiosInstance);
 
     await expect(client.safeAssetBalance({ asset: 'asset-id', members: [firstID], threshold: 1 })).resolves.toBe('0.3');
     expect(get).toHaveBeenCalledWith('/safe/outputs', {
-      params: { asset: 'asset-id', members: hashMembers([firstID]), threshold: 1, state: 'unspent' },
+      params: { asset: 'asset-id', members: hashMembers([firstID]), threshold: 1, state: 'unspent', limit: 500 },
     });
+
+    // Multi-page pagination with overlap deduplication (matching Go TestAssetBalancePaginationAndAggregation).
+    const firstPage = Array.from({ length: 500 }, (_, i) => ({
+      output_id: `output-${i}`,
+      amount: '1',
+      sequence: i + 1,
+    })) as SafeUtxoOutput[];
+    const secondPage = [
+      { output_id: 'output-499', amount: '1', sequence: 500 },
+      { output_id: 'last', amount: '2', sequence: 501 },
+    ] as SafeUtxoOutput[];
+    const pagedGet = vi.fn().mockResolvedValueOnce(firstPage).mockResolvedValueOnce(secondPage);
+    const pagedClient = UtxoKeystoreClient({ get: pagedGet } as unknown as AxiosInstance);
+
+    await expect(pagedClient.safeAssetBalance({ asset: 'asset-id' })).resolves.toBe('502');
+    expect(pagedGet).toHaveBeenCalledTimes(2);
+    expect(pagedGet).toHaveBeenNthCalledWith(1, '/safe/outputs', {
+      params: { asset: 'asset-id', members: undefined, state: 'unspent', limit: 500 },
+    });
+    expect(pagedGet).toHaveBeenNthCalledWith(2, '/safe/outputs', {
+      params: { asset: 'asset-id', members: undefined, state: 'unspent', limit: 500, offset: 500 },
+    });
+
+    // Empty members array omits members param, and dust balances stay plain decimal strings.
+    const dustGet = vi.fn().mockResolvedValue([{ output_id: 'dust-1', amount: '0.00000001', sequence: 1 }] as SafeUtxoOutput[]);
+    const dustClient = UtxoKeystoreClient({ get: dustGet } as unknown as AxiosInstance);
+    await expect(dustClient.safeAssetBalance({ asset: 'asset-id', members: [] })).resolves.toBe('0.00000001');
+    expect(dustGet).toHaveBeenCalledWith('/safe/outputs', {
+      params: { asset: 'asset-id', members: undefined, state: 'unspent', limit: 500 },
+    });
+
+    // Stalled pagination fails fast instead of looping forever (matching Go TestAssetBalanceRejectsStalledPagination).
+    const stalledPage = Array.from({ length: 500 }, (_, i) => ({
+      output_id: `stalled-${i}`,
+      amount: '1',
+      sequence: 0,
+    })) as SafeUtxoOutput[];
+    const stalledGet = vi.fn().mockResolvedValue(stalledPage);
+    const stalledClient = UtxoKeystoreClient({ get: stalledGet } as unknown as AxiosInstance);
+    await expect(stalledClient.safeAssetBalance({ asset: 'asset-id' })).rejects.toThrow('output pagination did not advance beyond sequence 0');
+    expect(stalledGet).toHaveBeenCalledTimes(1);
+
+    // Validates limit and offset parameters.
+    await expect(client.safeAssetBalance({ asset: 'asset-id', limit: 0 })).rejects.toThrow('invalid limit');
+    await expect(client.safeAssetBalance({ asset: 'asset-id', limit: 501 })).rejects.toThrow('invalid limit');
+    await expect(client.safeAssetBalance({ asset: 'asset-id', offset: -1 })).rejects.toThrow('invalid offset');
   });
 
   it('requests UUID ghost keys with Go-compatible ordered hint without mutating recipients', async () => {

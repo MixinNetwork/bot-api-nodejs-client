@@ -114,6 +114,16 @@ export const getOwnershipTransferTipBody = (user_id: string) => {
   return sha256Hash(Buffer.from(msg));
 };
 
+export const getSignMultisigTipBody = (request_id: string) => {
+  const msg = `TIP:MULTISIG:REQUEST:SIGN:${request_id}`;
+  return sha256Hash(Buffer.from(msg));
+};
+
+export const getUnlockMultisigTipBody = (request_id: string) => {
+  const msg = `TIP:MULTISIG:REQUEST:UNLOCK:${request_id}`;
+  return sha256Hash(Buffer.from(msg));
+};
+
 export const isSpendPrivateSum = (keystore: Keystore | undefined): boolean => Boolean(keystore && 'is_spend_private_sum' in keystore && keystore.is_spend_private_sum);
 
 export const signTipBody = (pin: string, msg: Buffer, isSum = false) => {

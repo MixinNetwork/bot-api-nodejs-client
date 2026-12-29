@@ -9,7 +9,7 @@ import { formatUnits, IntegerPrecision, MaximumEncodingInt, parseInteger } from 
 import { base64RawURLEncode } from './base64';
 import { TIPBodyForSequencerRegister } from './tip';
 import { getPublicFromMainnetAddress, buildMixAddress, parseMixAddress, getMainnetAddressFromSeed, MainAddressPrefix } from './address';
-import { encodeScript } from './multisigs';
+import { encodeScript, MaxMembers, MaxThreshold } from './multisigs';
 import { hashParam, isHash } from './path';
 import { signTipBody } from './pin';
 import { blake3Hash, newHash, sha512Hash } from './uniq';
@@ -152,7 +152,8 @@ export const getUnspentOutputsForRecipients = (outputs: SafeUtxoOutput[], rs: Sa
 
 export const buildSafeTransactionRecipient = (members: string[], threshold: number, amount: string): SafeTransactionRecipient => {
   if (members.length === 0) throw new Error('empty members to build safe transaction recipient');
-  if (!Number.isInteger(threshold) || threshold < 0 || threshold > 255) throw new Error(`invalid threshold: ${threshold}`);
+  if (members.length > MaxMembers) throw new Error(`too many members: ${members.length}`);
+  if (!Number.isInteger(threshold) || threshold < 1 || threshold > MaxThreshold) throw new Error(`invalid threshold: ${threshold}`);
 
   const mixAddress = {
     version: 2,
@@ -163,7 +164,7 @@ export const buildSafeTransactionRecipient = (members: string[], threshold: numb
 
   if (members.every(m => m.startsWith(MainAddressPrefix) && getPublicFromMainnetAddress(m))) mixAddress.xinMembers = members;
   if (members.every(m => validate(m))) {
-    if (threshold < 1 || threshold > members.length) throw new Error(`invalid threshold: ${threshold}`);
+    if (threshold > members.length) throw new Error(`invalid threshold: ${threshold}`);
     mixAddress.uuidMembers = members;
   }
   if (mixAddress.uuidMembers.length === 0 && mixAddress.xinMembers.length === 0) throw new Error('empty members to build safe transaction recipient');
@@ -362,6 +363,16 @@ export const buildSafeTransaction = (
       throw new Error('mix address cannot contain both uuidMembers and xinMembers');
     }
     const memberCount = r.mixAddress.uuidMembers.length + r.mixAddress.xinMembers.length;
+    if (memberCount > MaxMembers) {
+      throw new Error(`too many members: ${memberCount}`);
+    }
+    const { threshold } = r.mixAddress;
+    if (!Number.isInteger(threshold) || threshold < 1 || threshold > MaxThreshold) {
+      throw new Error(`invalid threshold: ${threshold}`);
+    }
+    if (r.mixAddress.uuidMembers.length > 0 && threshold > r.mixAddress.uuidMembers.length) {
+      throw new Error(`invalid threshold: ${threshold}`);
+    }
     const ghost = gs[i];
     if (!ghost || memberCount === 0 || !Array.isArray(ghost.keys) || ghost.keys.length !== memberCount) throw new Error('invalid ghost key for normal outputs');
     const mask = hashParam(ghost.mask).toLowerCase();

@@ -14,7 +14,9 @@ import {
   getNanoTime,
   getOwnershipTransferTipBody,
   getRemoveAddressTipBody,
+  getSignMultisigTipBody,
   getTipPinUpdateMsg,
+  getUnlockMultisigTipBody,
   getVerifyPinTipBody,
   sharedEd25519Key,
   signEd25519PIN,
@@ -103,6 +105,8 @@ describe('PIN & TIP utilities and clients', () => {
     expect(getCreateAddressTipBody('asset', 'destination', 'tag', 'label')).toEqual(tipBody('TIP:ADDRESS:ADD:assetdestinationtaglabel'));
     expect(getRemoveAddressTipBody('address-id')).toEqual(tipBody('TIP:ADDRESS:REMOVE:address-id'));
     expect(getOwnershipTransferTipBody('receiver')).toEqual(tipBody('TIP:APP:OWNERSHIP:TRANSFER:receiver'));
+    expect(getSignMultisigTipBody('request-id')).toEqual(tipBody('TIP:MULTISIG:REQUEST:SIGN:request-id'));
+    expect(getUnlockMultisigTipBody('request-id')).toEqual(tipBody('TIP:MULTISIG:REQUEST:UNLOCK:request-id'));
     expect(TIPBodyForSequencerRegister('user', 'public')).toEqual(tipBody('SEQUENCER:REGISTER:userpublic'));
 
     const pub = Buffer.alloc(32, 1);

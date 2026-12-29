@@ -1,3 +1,6 @@
+import { cbc } from '@noble/ciphers/aes.js';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { numberToBytesLE } from '@noble/curves/utils.js';
 import axios, { type AxiosInstance } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { AppKeystoreClient } from '../../src/client/app';
@@ -7,6 +10,7 @@ import { ConversationKeystoreClient } from '../../src/client/conversation';
 import { MultisigKeystoreClient } from '../../src/client/multisig';
 import { SafeKeystoreClient } from '../../src/client/safe';
 import type {
+  AppKeystore,
   AppResponse,
   CollectibleTransactionResponse,
   ConversationResponse,
@@ -19,8 +23,10 @@ import type {
   SafeSnapshot,
   SequencerTransactionRequest,
 } from '../../src/client/types';
-import { getKeyPair } from '../../src/client/utils/ed25519';
-import { groupConversationID } from '../../src/client/utils/uniq';
+import { base64RawURLDecode } from '../../src/client/utils/base64';
+import { edwards25519 as ed, getKeyPair } from '../../src/client/utils/ed25519';
+import { getSignMultisigTipBody, getUnlockMultisigTipBody, sharedEd25519Key } from '../../src/client/utils/pin';
+import { groupConversationID, sha512Hash } from '../../src/client/utils/uniq';
 import keystore from '../keystore';
 
 describe('API clients', () => {
@@ -234,23 +240,75 @@ describe('API clients', () => {
 
 describe.each([{ path: '/multisigs/requests', createClient: MultisigKeystoreClient }])('$path', ({ path, createClient }) => {
   const requestID = '67a87828-18f5-46a1-b6cc-c72a97a77c43';
+  const tipSeed = '04'.repeat(32);
+  const tipPub = Buffer.from(ed25519.getPublicKey(Buffer.from(tipSeed, 'hex')));
+
+  const decryptPinBytes = (pinBase64: string, ks: AppKeystore) => {
+    const raw = base64RawURLDecode(pinBase64);
+    const plain = Buffer.from(cbc(sharedEd25519Key(ks), raw.subarray(0, 16)).decrypt(raw.subarray(16)));
+    return plain.subarray(0, plain.byteLength - 16);
+  };
 
   it.each(['not-a-uuid', `${requestID}/extra#details`, `${requestID}%2Fextra%23details`, `${requestID}\n`, null])('rejects an invalid request ID: %s', async invalidID => {
     const post = vi.fn();
     const client = createClient({ post } as unknown as AxiosInstance, { ...keystore, server_public_key: '' });
 
-    for (const action of ['sign', 'unlock', 'cancel'] as const) {
-      await expect(client[action]('123456', invalidID as string)).rejects.toThrow('invalid request id');
-    }
+    await expect(client.sign(tipSeed, invalidID as string)).rejects.toThrow('invalid request id');
+    await expect(client.unlock(tipSeed, invalidID as string)).rejects.toThrow('invalid request id');
+    await expect(client.cancel(invalidID as string)).rejects.toThrow('invalid request id');
     expect(post).not.toHaveBeenCalled();
   });
 
-  it.each(['sign', 'unlock', 'cancel'] as const)('sends the requested %s action with the encrypted PIN', async action => {
+  it.each([
+    ['sign', getSignMultisigTipBody],
+    ['unlock', getUnlockMultisigTipBody],
+  ] as const)('signs the TIP body and sends encrypted pin_base64 for %s (seed and canonical spend keys)', async (action, getBody) => {
     const post = vi.fn().mockResolvedValue({});
     const client = createClient({ post } as unknown as AxiosInstance, keystore);
 
-    await client[action]('123456', requestID);
+    await client[action](tipSeed, requestID);
 
     expect(post).toHaveBeenCalledExactlyOnceWith(`${path}/${requestID}/${action}`, { pin_base64: expect.stringMatching(/^[A-Za-z0-9_-]+$/) });
+    const sigBytes = decryptPinBytes(post.mock.calls[0][1].pin_base64, keystore);
+    expect(ed25519.verify(sigBytes, getBody(requestID), tipPub)).toBe(true);
+
+    // Rejects invalid / raw 6-digit PINs rather than encrypting raw input.
+    await expect(client[action]('123456', requestID)).rejects.toThrow('invalid tip pin');
+
+    // Also supports canonical spend private keys when is_spend_private_sum is true.
+    const canonical = Buffer.from(numberToBytesLE(ed.setBytesWithClamping(sha512Hash(Buffer.from(tipSeed, 'hex')).subarray(0, 32)), 32)).toString('hex');
+    const sumKeystore: AppKeystore = { ...keystore, is_spend_private_sum: true };
+    const sumPost = vi.fn().mockResolvedValue({});
+    const sumClient = createClient({ post: sumPost } as unknown as AxiosInstance, sumKeystore);
+
+    await sumClient[action](canonical, requestID);
+    const sumSigBytes = decryptPinBytes(sumPost.mock.calls[0][1].pin_base64, sumKeystore);
+    expect(ed25519.verify(sumSigBytes, getBody(requestID), tipPub)).toBe(true);
+  });
+
+  it('cancels a multisig request without requiring a PIN or request body', async () => {
+    const post = vi.fn().mockResolvedValue({});
+    const client = createClient({ post } as unknown as AxiosInstance, { ...keystore, server_public_key: '' });
+
+    await client.cancel(requestID);
+
+    expect(post).toHaveBeenCalledExactlyOnceWith(`${path}/${requestID}/cancel`);
+  });
+
+  it('validates members and integer threshold bounds in multisig.outputs', async () => {
+    const get = vi.fn().mockResolvedValue([]);
+    const client = createClient({ get } as unknown as AxiosInstance, keystore);
+    const manyMembers = Array.from({ length: 65 }, () => requestID);
+
+    await expect(client.outputs({ members: [], threshold: 1 })).rejects.toThrow('Invalid threshold or members');
+    for (const threshold of [-1, 0, 1.5, NaN, Infinity, 2]) {
+      await expect(client.outputs({ members: [requestID], threshold })).rejects.toThrow('Invalid threshold or members');
+    }
+    await expect(client.outputs({ members: manyMembers, threshold: 1 })).rejects.toThrow('Invalid threshold or members');
+    await expect(client.outputs({ members: manyMembers, threshold: 65 })).rejects.toThrow('Invalid threshold or members');
+    expect(get).not.toHaveBeenCalled();
+
+    await client.outputs({ members: [requestID], threshold: 1 });
+    expect(get).toHaveBeenCalledOnce();
   });
 });

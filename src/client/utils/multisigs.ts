@@ -4,11 +4,13 @@ import { Encoder, magic } from './encoder';
 import { hashParam } from './path';
 
 export const TxVersion = 0x02;
+export const MaxThreshold = 64;
+export const MaxMembers = 64;
 
 export const getTotalBalanceFromOutputs = (outputs: (UtxoOutput | SafeUtxoOutput)[]) => outputs.reduce((prev, cur) => prev.plus(BigNumber(cur.amount)), BigNumber('0'));
 
 export const encodeScript = (threshold: number) => {
-  if (!Number.isInteger(threshold) || threshold < 0 || threshold > 255) throw new Error(`INVALID THRESHOLD ${threshold}`);
+  if (!Number.isInteger(threshold) || threshold < 1 || threshold > MaxThreshold) throw new Error(`INVALID THRESHOLD ${threshold}`);
   let s = threshold.toString(16);
   if (s.length === 1) s = `0${s}`;
 

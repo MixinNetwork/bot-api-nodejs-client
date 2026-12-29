@@ -37,15 +37,51 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
       },
     }),
 
-  safeAssetBalance: async (params: SafeBalanceRequest) => {
-    const outputs = await axiosInstance.get<unknown, SafeUtxoOutput[]>(`/safe/outputs`, {
-      params: {
-        ...params,
-        members: params.members ? hashMembers(params.members) : undefined,
-        state: 'unspent',
-      },
-    });
-    return getTotalBalanceFromOutputs(outputs).toString();
+  safeAssetBalance: async (params: SafeBalanceRequest): Promise<string> => {
+    const members = params.members?.length ? hashMembers(params.members) : undefined;
+    const limit = params.limit ?? 500;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new Error(`invalid limit: ${limit}`);
+    }
+    let offset = params.offset;
+    if (offset !== undefined && (!Number.isInteger(offset) || offset < 0)) {
+      throw new Error(`invalid offset: ${offset}`);
+    }
+
+    const seen = new Set<string>();
+    const uniqueOutputs: SafeUtxoOutput[] = [];
+
+    for (;;) {
+      const previousOffset = offset ?? 0;
+      const outputs = await axiosInstance.get<unknown, SafeUtxoOutput[]>(`/safe/outputs`, {
+        params: {
+          ...params,
+          members,
+          state: 'unspent',
+          limit,
+          ...(offset !== undefined ? { offset } : {}),
+        },
+      });
+
+      for (const o of outputs) {
+        const key = o.output_id || `${o.transaction_hash}:${o.output_index}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        uniqueOutputs.push(o);
+      }
+
+      if (outputs.length < limit) {
+        break;
+      }
+
+      const nextOffset = outputs[outputs.length - 1].sequence;
+      if (!Number.isInteger(nextOffset) || nextOffset <= previousOffset) {
+        throw new Error(`output pagination did not advance beyond sequence ${previousOffset}`);
+      }
+      offset = nextOffset;
+    }
+
+    return getTotalBalanceFromOutputs(uniqueOutputs).toFixed();
   },
 
   fetchSafeOutputs: (params: OutputFetchRequest): Promise<SafeUtxoOutput[]> => axiosInstance.post<unknown, SafeUtxoOutput[]>('/safe/outputs/fetch', params),

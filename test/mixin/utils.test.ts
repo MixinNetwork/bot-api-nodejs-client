@@ -158,9 +158,13 @@ describe('Tests for utils', () => {
     expect(parseMixAddress(zeroThresholdMix)).toBeUndefined();
 
     const xinMember = getMainnetAddressFromSeed(Buffer.alloc(64).fill(1));
-    for (const threshold of [-1, 0, 1.5, NaN, Infinity, 256]) {
+    for (const threshold of [-1, 0, 1.5, NaN, Infinity, 65, 256]) {
       expect(() => buildMixAddress({ version: 2, uuidMembers: [], xinMembers: [xinMember], threshold })).toThrow('invalid threshold');
     }
+    const over64UUIDs = Array.from({ length: 65 }, () => '67a87828-18f5-46a1-b6cc-c72a97a77c43');
+    const over64Xins = Array.from({ length: 65 }, () => xinMember);
+    expect(() => buildMixAddress({ version: 2, uuidMembers: over64UUIDs, xinMembers: [], threshold: 1 })).toThrow('invalid members length');
+    expect(() => buildMixAddress({ version: 2, uuidMembers: [], xinMembers: over64Xins, threshold: 1 })).toThrow('invalid members length');
   });
 
   test('rejects fractional thresholds in payment URIs', () => {
@@ -342,6 +346,7 @@ describe('Tests for utils', () => {
   test('rejects malformed MIX address buffers and strings', () => {
     expect(parseMixAddressBuffer(Buffer.alloc(0))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 0, 1]), Buffer.alloc(16)]))).toBeUndefined();
+    expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 65, 1]), Buffer.alloc(64)]))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion + 1, 1, 1]), Buffer.alloc(16)]))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.from([MixAddressVersion, 1, 0]))).toBeUndefined();
     expect(parseMixAddressBuffer(Buffer.concat([Buffer.from([MixAddressVersion, 1, 65]), Buffer.alloc(65 * 16)]))).toBeUndefined();
