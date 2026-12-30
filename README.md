@@ -70,26 +70,29 @@ const client = MixinApi({ keystore, requestConfig: { userAgent: 'my-app/1.0' } }
 
 Use `SessionKeystore` for signing credentials: `app_id`, `session_private_key`, and an optional `session_id`. Before login, a session may not have been issued, so its JWT `sid` is an empty string, matching the Go client. After OAuth login, use the existing `OAuthKeystore` with `authorization_id` and `scope`. `AppKeystore` and `NetworkUserKeystore` retain their additional PIN and Safe fields.
 
-2. Receive messages with Blaze
+2. Receive and reply with Blaze
 
 ```js
 const { BlazeClient } = require('@mixin.dev/mixin-node-sdk/blaze');
 const keystore = require('./keystore.json');
 
 const client = BlazeClient(keystore);
-const handler = {
-  syncAck() {
-    return true;
-  },
-  onMessage(msg) {
-    console.log(msg.message_id, msg.category);
-  },
-};
 
-client.loop(handler).catch(console.error);
+client
+  .loop({
+    async onMessage(msg) {
+      if (msg.category !== 'PLAIN_TEXT') return;
+
+      const text = Buffer.from(msg.data_base64, 'base64url').toString();
+      console.log(text);
+
+      await client.sendPlainText(msg, 'received');
+    },
+  })
+  .catch(console.error);
 ```
 
-After each successful `onMessage`, Blaze calls `syncAck()`. If it returns `true`, Blaze sends `READ` and waits for confirmation before processing the next message. See the [Blaze guide](src/blaze/README.md) and [example](example/blaze.js) for replies, reconnects and shutdown.
+This example prints incoming plain text and replies with `received`. Read receipts are off by default. See the [full example](example/blaze.js) to enable them and the [Blaze guide](src/blaze/README.md) for idempotent replies, shutdown and reconnects.
 
 3. OAuth with PKCE
 

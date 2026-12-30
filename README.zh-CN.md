@@ -68,26 +68,29 @@ const client = MixinApi({ keystore, requestConfig: { userAgent: 'my-app/1.0' } }
 
 请求签名使用 `SessionKeystore`：包含 `app_id`、`session_private_key` 和可选的 `session_id`。登录前尚未获取 session 时，JWT 的 `sid` 为空字符串，与 Go 客户端保持一致。OAuth 登录后使用已有的 `OAuthKeystore`，传入 `authorization_id` 和 `scope`。`AppKeystore` 和 `NetworkUserKeystore` 继续保留 PIN、Safe 操作需要的额外字段。
 
-2. 使用 Blaze 接收消息
+2. 使用 Blaze 收发消息
 
 ```js
 const { BlazeClient } = require('@mixin.dev/mixin-node-sdk/blaze');
 const keystore = require('./keystore.json');
 
 const client = BlazeClient(keystore);
-const handler = {
-  syncAck() {
-    return true;
-  },
-  onMessage(msg) {
-    console.log(msg.message_id, msg.category);
-  },
-};
 
-client.loop(handler).catch(console.error);
+client
+  .loop({
+    async onMessage(msg) {
+      if (msg.category !== 'PLAIN_TEXT') return;
+
+      const text = Buffer.from(msg.data_base64, 'base64url').toString();
+      console.log(text);
+
+      await client.sendPlainText(msg, 'received');
+    },
+  })
+  .catch(console.error);
 ```
 
-每次 `onMessage` 成功返回后，Blaze 都会调用可选的 `syncAck()` 方法。返回 `true` 时，Blaze 会发送已读回执，等服务端确认后再处理下一条消息。回复、重连和停止监听的用法见 [Blaze 详细文档](src/blaze/README.zh-CN.md)和[完整示例](example/blaze.js)。
+示例会打印收到的纯文本并回复 `received`。默认不发送已读回执。如何开启已读回执请看[完整示例](example/blaze.js)，幂等回复、停止监听和重连请看 [Blaze 详细文档](src/blaze/README.zh-CN.md)。
 
 3. 使用 PKCE 进行 OAuth 授权
 

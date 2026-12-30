@@ -6,51 +6,31 @@ Blaze 通过 WebSocket 收发 Mixin Messenger 消息。每次 `client.loop()` �
 
 ## 接收消息并回复
 
-需要 Node.js 24.15.0 或更高版本。安装 `@mixin.dev/mixin-node-sdk` 后，从 `/blaze` 子路径导入客户端。下面的 CommonJS 示例使用本地会话凭据，收到 `/ping` 时回复 `pong`。按 Ctrl+C 停止。
+需要 Node.js 24.15.0 或更高版本。安装 `@mixin.dev/mixin-node-sdk` 后，从 `/blaze` 子路径导入客户端。下面的 CommonJS 示例会打印收到的纯文本并回复 `received`。按 Ctrl+C 停止。
 
 ```js
-const { uniqueObjectID } = require('@mixin.dev/mixin-node-sdk');
 const { BlazeClient } = require('@mixin.dev/mixin-node-sdk/blaze');
 const keystore = require('./keystore.json');
 
-const client = BlazeClient(keystore, { userAgent: 'ping-bot/1.0' });
-const shutdown = new AbortController();
-process.once('SIGINT', () => shutdown.abort());
-process.once('SIGTERM', () => shutdown.abort());
-
+const client = BlazeClient(keystore);
 const handler = {
-  async onMessage(msg, signal, userId) {
-    if (msg.category !== 'PLAIN_TEXT' || msg.user_id === userId) return;
-    const text = Buffer.from(msg.data_base64, 'base64url').toString('utf8');
-    if (text !== '/ping') return;
+  async onMessage(msg) {
+    if (msg.category !== 'PLAIN_TEXT') return;
 
-    await client.sendMessage(
-      {
-        conversation_id: msg.conversation_id,
-        recipient_id: msg.user_id,
-        message_id: uniqueObjectID(userId, msg.message_id, 'pong'),
-        category: 'PLAIN_TEXT',
-        content: 'pong',
-      },
-      { signal },
-    );
+    const text = Buffer.from(msg.data_base64, 'base64url').toString();
+    console.log(text);
+
+    await client.sendPlainText(msg, 'received');
   },
   syncAck() {
     return true;
   },
-  onAckReceipt(msg) {
-    console.log(msg.message_id, msg.status);
-  },
 };
 
-client.loop(handler, { signal: shutdown.signal }).catch(error => {
-  if (shutdown.signal.aborted) return;
-  console.error(error);
-  process.exitCode = 1;
-});
+client.loop(handler).catch(console.error);
 ```
 
-`keystore` 需要 `app_id`、`session_id` 和 `session_private_key`（32 字节 Ed25519 种子的 64 位十六进制表示）。Blaze 无需支付私钥。请勿提交凭据文件或记录完整消息内容。
+`keystore` 需要 `app_id`、`session_id` 和 `session_private_key`（32 字节 Ed25519 种子的 64 位十六进制表示）。Blaze 无需支付私钥。请勿提交凭据文件。示例中的 `console.log(text)` 仅供本地调试，生产环境请移除。
 
 ## 消息分发与已读回执
 
@@ -84,20 +64,39 @@ const textHandler = {
 
 所有发送方法均返回 `Promise<void>`，最后可追加 `{ signal }`。下表中的 `msg` 只需包含 `conversation_id` 和 `user_id`。`conversation`、`recipient` 分别为会话 ID 和接收人 ID。
 
-| 方法                                                    | 用法                                                                       |
-| ------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `sendMessage(message)`                                  | 显式指定消息 ID 和类别，字段见上面的回复示例。可另传 `representative_id`。 |
-| `sendPlainText(msg, text)`                              | 回复纯文本。                                                               |
-| `sendPost(msg, post)`                                   | 回复 Markdown 文章。                                                       |
-| `sendRecallMessage(conversation, recipient, messageId)` | 撤回指定 ID 的消息。                                                       |
-| `sendContact(conversation, recipient, userId)`          | 发送用户名片。                                                             |
-| `sendAppCard(conversation, recipient, card)`            | 发送单操作卡片，包含 `title`、`description`、`action`、`icon_url`。        |
-| `sendAppButton(conversation, recipient, button)`        | 发送一个按钮，包含 `label`、`action`、`color`。                            |
-| `sendGroupAppButton(conversation, recipient, buttons)`  | 发送最多 18 个按钮，缺失的字段默认为空字符串。                             |
+| 方法                                                    | 用法                                                                 |
+| ------------------------------------------------------- | -------------------------------------------------------------------- |
+| `sendMessage(message)`                                  | 显式指定消息 ID 和类别，字段见下方示例。可另传 `representative_id`。 |
+| `sendPlainText(msg, text)`                              | 回复纯文本。                                                         |
+| `sendPost(msg, post)`                                   | 回复 Markdown 文章。                                                 |
+| `sendRecallMessage(conversation, recipient, messageId)` | 撤回指定 ID 的消息。                                                 |
+| `sendContact(conversation, recipient, userId)`          | 发送用户名片。                                                       |
+| `sendAppCard(conversation, recipient, card)`            | 发送单操作卡片，包含 `title`、`description`、`action`、`icon_url`。  |
+| `sendAppButton(conversation, recipient, button)`        | 发送一个按钮，包含 `label`、`action`、`color`。                      |
+| `sendGroupAppButton(conversation, recipient, buttons)`  | 发送最多 18 个按钮，缺失的字段默认为空字符串。                       |
 
 `sendMessage` 接受字符串或 `Uint8Array` 作为 `content`。SDK 自动编码为无填充的 Base64URL，请直接传入原始内容。
 
 除 `sendMessage` 外，每次调用发送方法都会生成新的消息 ID。SDK 内部重试保留消息 ID，每次尝试使用新的请求 ID。应用主动重试或处理重投消息时，请为同一业务操作复用相同的 `message_id`，并按入站消息 ID 对其他业务操作去重。取消或超时后，已经交给连接的消息仍可能送达。
+
+要避免重复回复，将首个示例的回调改为 `async onMessage(msg, signal, userId)`，并把 `await client.sendPlainText(msg, 'received')` 换成 `await replyOnce(msg, signal, userId)`。下面的函数为同一条入站消息生成固定的回复 ID。
+
+```js
+const { uniqueObjectID } = require('@mixin.dev/mixin-node-sdk');
+
+function replyOnce(msg, signal, userId) {
+  return client.sendMessage(
+    {
+      conversation_id: msg.conversation_id,
+      recipient_id: msg.user_id,
+      message_id: uniqueObjectID(userId, msg.message_id, 'received'),
+      category: 'PLAIN_TEXT',
+      content: 'received',
+    },
+    { signal },
+  );
+}
+```
 
 ## 连接、取消与重连
 
@@ -105,11 +104,15 @@ const textHandler = {
 
 `loop()` 在断连、协议错误、回调失败或取消时以 Promise 拒绝结束。关闭时会取消回调的 `signal`，并等待正在执行的回调结束。共用同一客户端的循环共享收件队列、发送队列和待响应请求。重连可继续处理已入队消息，断连本身不会自动重发已交给连接的请求。
 
-如需自动重连，用下面的代码**替换**首个示例末尾的 `client.loop(...).catch(...)`。此处只对 `BlazeCloseError` 延时重连，其他错误交给应用处理。等待期间也可停止。
+如需优雅退出和自动重连，用下面的代码替换首个示例末尾的 `client.loop(handler).catch(console.error)`。收到 `SIGINT` 或 `SIGTERM` 时，应用停止监听或取消重连等待。只有 `BlazeCloseError` 会触发 5 秒后的重连。
 
 ```js
 const { setTimeout: delay } = require('node:timers/promises');
 const { BlazeCloseError } = require('@mixin.dev/mixin-node-sdk/blaze');
+
+const shutdown = new AbortController();
+process.once('SIGINT', () => shutdown.abort());
+process.once('SIGTERM', () => shutdown.abort());
 
 async function listen(signal) {
   while (!signal.aborted) {

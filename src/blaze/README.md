@@ -6,51 +6,31 @@ Blaze sends and receives Mixin Messenger messages over WebSocket. Each call to `
 
 ## Receive and reply
 
-Use Node.js 24.15.0 or later. Install `@mixin.dev/mixin-node-sdk` and import the client from the `/blaze` subpath. This CommonJS example replies to `/ping` with `pong`. Press Ctrl+C to stop.
+Use Node.js 24.15.0 or later. Install `@mixin.dev/mixin-node-sdk` and import the client from the `/blaze` subpath. This CommonJS example prints incoming plain text and replies with `received`. Press Ctrl+C to stop.
 
 ```js
-const { uniqueObjectID } = require('@mixin.dev/mixin-node-sdk');
 const { BlazeClient } = require('@mixin.dev/mixin-node-sdk/blaze');
 const keystore = require('./keystore.json');
 
-const client = BlazeClient(keystore, { userAgent: 'ping-bot/1.0' });
-const shutdown = new AbortController();
-process.once('SIGINT', () => shutdown.abort());
-process.once('SIGTERM', () => shutdown.abort());
-
+const client = BlazeClient(keystore);
 const handler = {
-  async onMessage(msg, signal, userId) {
-    if (msg.category !== 'PLAIN_TEXT' || msg.user_id === userId) return;
-    const text = Buffer.from(msg.data_base64, 'base64url').toString('utf8');
-    if (text !== '/ping') return;
+  async onMessage(msg) {
+    if (msg.category !== 'PLAIN_TEXT') return;
 
-    await client.sendMessage(
-      {
-        conversation_id: msg.conversation_id,
-        recipient_id: msg.user_id,
-        message_id: uniqueObjectID(userId, msg.message_id, 'pong'),
-        category: 'PLAIN_TEXT',
-        content: 'pong',
-      },
-      { signal },
-    );
+    const text = Buffer.from(msg.data_base64, 'base64url').toString();
+    console.log(text);
+
+    await client.sendPlainText(msg, 'received');
   },
   syncAck() {
     return true;
   },
-  onAckReceipt(msg) {
-    console.log(msg.message_id, msg.status);
-  },
 };
 
-client.loop(handler, { signal: shutdown.signal }).catch(error => {
-  if (shutdown.signal.aborted) return;
-  console.error(error);
-  process.exitCode = 1;
-});
+client.loop(handler).catch(console.error);
 ```
 
-Supply `app_id`, `session_id` and `session_private_key` in the local keystore. The session key is a 32-byte Ed25519 seed encoded as 64 hexadecimal characters. Blaze does not need a spend key. Keep credentials out of version control and avoid logging message bodies.
+Supply `app_id`, `session_id` and `session_private_key` in the local keystore. The session key is a 32-byte Ed25519 seed encoded as 64 hexadecimal characters. Blaze does not need a spend key. Keep credentials out of version control. Remove `console.log(text)` before deploying to production.
 
 ## Dispatch and read receipts
 
@@ -86,7 +66,7 @@ All send methods return `Promise<void>` and accept an optional final `{ signal }
 
 | Method                                                  | Purpose                                                                                                                     |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `sendMessage(message)`                                  | Specify the message ID and category. See the first example for the required fields. Optionally include `representative_id`. |
+| `sendMessage(message)`                                  | Specify the message ID and category. See the example below for the required fields. Optionally include `representative_id`. |
 | `sendPlainText(msg, text)`                              | Reply with plain text.                                                                                                      |
 | `sendPost(msg, post)`                                   | Reply with a Markdown post.                                                                                                 |
 | `sendRecallMessage(conversation, recipient, messageId)` | Recall a message by ID.                                                                                                     |
@@ -99,17 +79,40 @@ Pass a string or `Uint8Array` directly as `content` to `sendMessage`. The SDK en
 
 Each helper except `sendMessage` generates a new message ID per call. Internal retries preserve the message ID and generate a new request ID for each attempt. For application retries or redeliveries, reuse the same `message_id` for the same operation. Deduplicate other business operations by incoming message ID. A send already handed to the writer may still arrive after cancellation or timeout.
 
+To avoid duplicate replies, change the first example’s callback to `async onMessage(msg, signal, userId)` and replace `await client.sendPlainText(msg, 'received')` with `await replyOnce(msg, signal, userId)`. This helper generates the same reply ID each time Blaze delivers the same message.
+
+```js
+const { uniqueObjectID } = require('@mixin.dev/mixin-node-sdk');
+
+function replyOnce(msg, signal, userId) {
+  return client.sendMessage(
+    {
+      conversation_id: msg.conversation_id,
+      recipient_id: msg.user_id,
+      message_id: uniqueObjectID(userId, msg.message_id, 'received'),
+      category: 'PLAIN_TEXT',
+      content: 'received',
+    },
+    { signal },
+  );
+}
+```
+
 ## Connection lifecycle and reconnects
 
 After connecting, the client sends `LIST_PENDING_MESSAGES`. Dispatch and application writes start only after the subscription succeeds. Sends can queue before startup, but their handoff deadline starts immediately. Start the loop before awaiting a send when there is no other active writer.
 
 `loop()` rejects on disconnect, protocol errors, handler failure or cancellation. Shutdown cancels the callback signal and waits for the running callback to finish. Loops on the same client share incoming and outgoing queues and pending requests. Restarting the same client preserves buffered deliveries. A disconnect alone never replays a request already handed to the writer.
 
-To reconnect, **replace** the final `client.loop(...).catch(...)` in the first example with the following code. It retries only `BlazeCloseError` after a cancellable delay and passes other errors to the application.
+For graceful shutdown and automatic reconnects, replace `client.loop(handler).catch(console.error)` in the first example with the code below. A `SIGINT` or `SIGTERM` stops the loop or cancels the delay. Only `BlazeCloseError` triggers a retry after five seconds.
 
 ```js
 const { setTimeout: delay } = require('node:timers/promises');
 const { BlazeCloseError } = require('@mixin.dev/mixin-node-sdk/blaze');
+
+const shutdown = new AbortController();
+process.once('SIGINT', () => shutdown.abort());
+process.once('SIGTERM', () => shutdown.abort());
 
 async function listen(signal) {
   while (!signal.aborted) {
