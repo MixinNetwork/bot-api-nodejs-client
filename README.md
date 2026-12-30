@@ -70,31 +70,29 @@ const client = MixinApi({ keystore, requestConfig: { userAgent: 'my-app/1.0' } }
 
 Use `SessionKeystore` for signing credentials: `app_id`, `session_private_key`, and an optional `session_id`. Before login, a session may not have been issued, so its JWT `sid` is an empty string, matching the Go client. After OAuth login, use the existing `OAuthKeystore` with `authorization_id` and `scope`. `AppKeystore` and `NetworkUserKeystore` retain their additional PIN and Safe fields.
 
-2. Receive Mixin Messenger messages
-
-Blaze sends `mixin-node-sdk/<version>` as the WebSocket handshake User-Agent by default. Set `userAgent` in the Blaze options to override it on every connection, including reconnects.
+2. Receive and reply with Blaze
 
 ```js
-const { BlazeKeystoreClient } = require('@mixin.dev/mixin-node-sdk/blaze');
+const { BlazeClient } = require('@mixin.dev/mixin-node-sdk/blaze');
+const keystore = require('./keystore.json');
 
-const keystore = {
-  app_id: '',
-  session_id: '',
-  server_public_key: '',
-  session_private_key: '',
-};
-const config = {
-  syncAck: true,
-  userAgent: 'my-app/1.0',
-};
+const client = BlazeClient(keystore);
 
-const client = BlazeKeystoreClient(keystore, config);
-client.loop({
-  onMessage(msg) {
-    console.log(msg);
-  },
-});
+client
+  .loop({
+    async onMessage(msg) {
+      if (msg.category !== 'PLAIN_TEXT') return;
+
+      const text = Buffer.from(msg.data_base64, 'base64url').toString();
+      console.log(text);
+
+      await client.sendPlainText(msg, 'received');
+    },
+  })
+  .catch(console.error);
 ```
+
+This example prints incoming plain text and replies with `received`. Read receipts are off by default. See the [full example](example/blaze.js) to enable them and the [Blaze guide](src/blaze/README.md) for idempotent replies, shutdown and reconnects.
 
 3. OAuth with PKCE
 
