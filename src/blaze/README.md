@@ -14,13 +14,13 @@ const keystore = require('./keystore.json');
 
 const client = BlazeClient(keystore);
 const handler = {
-  async onMessage(msg) {
+  async onMessage(msg, signal) {
     if (msg.category !== 'PLAIN_TEXT') return;
 
     const text = Buffer.from(msg.data_base64, 'base64url').toString();
     console.log(text);
 
-    await client.sendPlainText(msg, 'received');
+    await client.sendPlainText(msg, 'received', { signal });
   },
   syncAck() {
     return true;
@@ -79,7 +79,7 @@ Pass a string or `Uint8Array` directly as `content` to `sendMessage`. The SDK en
 
 Each helper except `sendMessage` generates a new message ID per call. Internal retries preserve the message ID and generate a new request ID for each attempt. For application retries or redeliveries, reuse the same `message_id` for the same operation. Deduplicate other business operations by incoming message ID. A send already handed to the writer may still arrive after cancellation or timeout.
 
-To avoid duplicate replies, change the first example’s callback to `async onMessage(msg, signal, userId)` and replace `await client.sendPlainText(msg, 'received')` with `await replyOnce(msg, signal, userId)`. This helper generates the same reply ID each time Blaze delivers the same message.
+To avoid duplicate replies, change the first example’s callback to `async onMessage(msg, signal, userId)` and replace `await client.sendPlainText(msg, 'received', { signal })` with `await replyOnce(msg, signal, userId)`. This helper generates the same reply ID each time Blaze delivers the same message.
 
 ```js
 const { uniqueObjectID } = require('@mixin.dev/mixin-node-sdk');

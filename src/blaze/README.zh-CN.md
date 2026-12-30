@@ -14,13 +14,13 @@ const keystore = require('./keystore.json');
 
 const client = BlazeClient(keystore);
 const handler = {
-  async onMessage(msg) {
+  async onMessage(msg, signal) {
     if (msg.category !== 'PLAIN_TEXT') return;
 
     const text = Buffer.from(msg.data_base64, 'base64url').toString();
     console.log(text);
 
-    await client.sendPlainText(msg, 'received');
+    await client.sendPlainText(msg, 'received', { signal });
   },
   syncAck() {
     return true;
@@ -79,7 +79,7 @@ const textHandler = {
 
 除 `sendMessage` 外，每次调用发送方法都会生成新的消息 ID。SDK 内部重试保留消息 ID，每次尝试使用新的请求 ID。应用主动重试或处理重投消息时，请为同一业务操作复用相同的 `message_id`，并按入站消息 ID 对其他业务操作去重。取消或超时后，已经交给连接的消息仍可能送达。
 
-要避免重复回复，将首个示例的回调改为 `async onMessage(msg, signal, userId)`，并把 `await client.sendPlainText(msg, 'received')` 换成 `await replyOnce(msg, signal, userId)`。下面的函数为同一条入站消息生成固定的回复 ID。
+要避免重复回复，将首个示例的回调改为 `async onMessage(msg, signal, userId)`，并把 `await client.sendPlainText(msg, 'received', { signal })` 换成 `await replyOnce(msg, signal, userId)`。下面的函数为同一条入站消息生成固定的回复 ID。
 
 ```js
 const { uniqueObjectID } = require('@mixin.dev/mixin-node-sdk');
