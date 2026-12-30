@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { decode, encode, incoming } from '../../src/blaze/protocol';
 
 const frame = (value: unknown) => gzipSync(JSON.stringify(value));
+const parse = (raw: string) => decode(gzipSync(raw));
 const read = (data: unknown, action = 'CREATE_MESSAGE') => incoming(decode(frame({ action, data })));
 
 describe('Blaze wire format', () => {
@@ -78,7 +79,6 @@ it('treats JSON null as an empty Go envelope', () => {
 });
 
 it('checks integer spelling only on direct error fields, including escaped names', () => {
-  const parse = (raw: string) => decode(gzipSync(raw));
   expect(() => parse(String.raw`{"\u0065rror":{"\u0063ode":4.29e2}}`)).toThrow(TypeError);
   expect(() => parse('{"error":{"status":500.0},"Error":null}')).toThrow(TypeError);
   const description = 'nested ] } "error": {"status": 5e2} \\';
@@ -87,7 +87,6 @@ it('checks integer spelling only on direct error fields, including escaped names
 });
 
 it.each(['429.0', '4.29e2', '5E+2', '500.00000000000000001'])('rejects non-integer error tokens %s without changing opaque data', raw => {
-  const parse = (content: string) => decode(gzipSync(content));
   for (const field of ['code', 'STATUS']) {
     expect(() => parse(`{"id":"tx","error":{"${field}":${raw}}}`)).toThrow(TypeError);
   }

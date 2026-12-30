@@ -8,7 +8,9 @@ process.once('SIGINT', () => shutdown.abort());
 process.once('SIGTERM', () => shutdown.abort());
 
 const handler = {
-  syncAck: () => true,
+  syncAck() {
+    return true;
+  },
   async onMessage(msg, signal, userId) {
     if (msg.category !== 'PLAIN_TEXT' || msg.user_id === userId) return;
 

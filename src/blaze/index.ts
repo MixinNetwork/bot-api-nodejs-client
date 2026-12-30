@@ -6,6 +6,7 @@ import type { MessageView } from './protocol';
 import { MessageContext } from './context';
 import { run, type BlazeHandler, type BlazeOptions } from './transport';
 
+export { BlazeQueueOverflowError } from './queues';
 export { BlazeCloseError, type BlazeHandler, type BlazeOptions } from './transport';
 export type { MessageView } from './protocol';
 
@@ -49,41 +50,21 @@ export function BlazeClient({ app_id, session_id, session_private_key }: Require
   }
 
   /** Each call owns its connection. All calls share the client's message context. */
-  async function loop(handler: BlazeHandler, { signal }: BlazeRequestOptions = {}): Promise<void> {
-    const current = new AbortController();
-    const cancel = () => current.abort(signal?.reason);
-    try {
-      signal?.throwIfAborted();
-      signal?.addEventListener('abort', cancel, { once: true });
-      if (typeof handler.onMessage !== 'function') throw new TypeError('Blaze requires onMessage');
-      await run(context, current, credentials, options, handler);
-    } catch (error) {
-      signal?.throwIfAborted();
-      // Node APIs such as timers/promises wrap the abort reason in an AbortError.
-      if (current.signal.aborted && error instanceof Error && error.name === 'AbortError' && error.cause === current.signal.reason) throw current.signal.reason;
-      throw error ?? new Error('Blaze handler rejected without an error');
-    } finally {
-      signal?.removeEventListener('abort', cancel);
-    }
+  function loop(handler: BlazeHandler, { signal }: BlazeRequestOptions = {}) {
+    return run(context, credentials, options, handler, signal);
+  }
+
+  function createMessage(params: Omit<BlazeSendMessage, 'content'>, content: string | Uint8Array, options?: BlazeRequestOptions) {
+    return context.request('CREATE_MESSAGE', { ...params, data_base64: base64RawURLEncode(content) }, options?.signal);
   }
 
   function sendMessage(message: BlazeSendMessage, options?: BlazeRequestOptions) {
     const { conversation_id, recipient_id, message_id, category, content, representative_id = '' } = message;
-    return context.request('CREATE_MESSAGE', { conversation_id, recipient_id, message_id, category, data_base64: base64RawURLEncode(content), representative_id }, options?.signal);
+    return createMessage({ conversation_id, recipient_id, message_id, category, representative_id }, content, options);
   }
 
   function send(conversation_id: string, recipient_id: string, category: string, content: string, options?: BlazeRequestOptions) {
-    return context.request(
-      'CREATE_MESSAGE',
-      {
-        conversation_id,
-        recipient_id,
-        message_id: randomUUID(),
-        category,
-        data_base64: base64RawURLEncode(content),
-      },
-      options?.signal,
-    );
+    return createMessage({ conversation_id, recipient_id, message_id: randomUUID(), category }, content, options);
   }
 
   return {
@@ -107,5 +88,3 @@ export function BlazeClient({ app_id, session_id, session_private_key }: Require
     },
   };
 }
-
-export const BlazeKeystoreClient = BlazeClient;

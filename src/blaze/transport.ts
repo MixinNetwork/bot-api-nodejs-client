@@ -11,6 +11,7 @@ import { signAuthenticationToken } from '../client/utils/auth';
 import { DEFAULT_USER_AGENT } from '../client/utils/user-agent';
 import { decode, incoming, type MessageView } from './protocol';
 import type { MessageContext } from './context';
+import { BlazeQueueOverflowError } from './queues';
 
 const SUBPROTOCOL = 'Mixin-Blaze-1';
 const DISPATCH_SLICE_MS = 8;
@@ -23,7 +24,6 @@ export interface BlazeOptions {
     headers?: OutgoingHttpHeaders;
     /** Milliseconds. Zero uses the Go client's five-second default. */
     handshakeTimeout?: number;
-    perMessageDeflate?: boolean;
   };
 }
 
@@ -32,6 +32,7 @@ type Callback = (message: MessageView, signal: AbortSignal, userId: string) => v
 export interface BlazeHandler {
   onMessage: Callback;
   onAckReceipt?: Callback;
+  /** Called after each successful onMessage. Return true to send READ and wait for confirmation. */
   syncAck?(): boolean;
 }
 
@@ -53,7 +54,7 @@ function dial(keys: SessionKeystore, options: BlazeOptions) {
   if (!token) throw new Error('Invalid Blaze keystore');
 
   // Only pass transport settings. The SDK owns the signed upgrade request.
-  const { agent, ca, cert, key, perMessageDeflate = false, headers = {} } = options.dialOptions ?? {};
+  const { agent, ca, cert, key, headers = {} } = options.dialOptions ?? {};
   const custom = Object.entries(headers).filter(
     ([name, value]) => value !== undefined && !/^(authorization$|user-agent$|x-request-id$|connection$|upgrade$|sec-websocket-)/i.test(name),
   );
@@ -62,7 +63,7 @@ function dial(keys: SessionKeystore, options: BlazeOptions) {
     ca,
     cert,
     key,
-    perMessageDeflate,
+    perMessageDeflate: false, // Blaze already compresses each envelope with gzip.
     followRedirects: false,
     // Go uses SetReadLimit(-1). ws also limits the number of fragments
     // and socket chunks independently of the byte limit.
@@ -89,7 +90,20 @@ function dial(keys: SessionKeystore, options: BlazeOptions) {
   return ws;
 }
 
-async function writeGzip(ws: WebSocket, data: Buffer, signal: AbortSignal): Promise<void> {
+async function waitForSocket({ promise, reject }: PromiseWithResolvers<void>, signal: AbortSignal, timeout: string) {
+  const cancel = () => reject(signal.reason);
+  const timer = setTimeout(() => reject(new Error(timeout)), 10_000);
+  if (signal.aborted) cancel();
+  else signal.addEventListener('abort', cancel, { once: true });
+  try {
+    await promise;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+async function writeGzip(ws: WebSocket, data: Buffer, signal: AbortSignal) {
   signal.throwIfAborted();
   // The close event carries the peer code and reason. Sending during the
   // close handshake would report a generic write error first.
@@ -97,17 +111,24 @@ async function writeGzip(ws: WebSocket, data: Buffer, signal: AbortSignal): Prom
     await once(ws, 'close', { signal });
     return;
   }
-  const frame = gzipSync(data, { level: 3 });
-  const { promise, resolve, reject } = Promise.withResolvers<void>();
-  const cancel = () => reject(signal.reason);
-  const timer = setTimeout(() => reject(new Error('Blaze write timeout')), 10_000);
-  signal.addEventListener('abort', cancel, { once: true });
+  const write = Promise.withResolvers<void>();
+  ws.send(gzipSync(data, { level: 3 }), error => (error ? write.reject(error) : write.resolve()));
+  await waitForSocket(write, signal, 'Blaze write timeout');
+}
+
+async function ping(ws: WebSocket, payload: Buffer, signal: AbortSignal) {
+  const pong = Promise.withResolvers<void>();
+  const match = (data: Buffer) => {
+    if (data.equals(payload)) pong.resolve();
+  };
+  ws.on('pong', match);
   try {
-    ws.send(frame, error => (error ? reject(error) : resolve()));
-    await promise;
+    ws.ping(payload, undefined, error => {
+      if (error) pong.reject(error);
+    });
+    await waitForSocket(pong, signal, 'Blaze pong timeout');
   } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort', cancel);
+    ws.off('pong', match);
   }
 }
 
@@ -122,25 +143,7 @@ async function heartbeat(ws: WebSocket, signal: AbortSignal) {
       await tick.promise;
       if (signal.aborted || ws.readyState !== WebSocket.OPEN) return;
       tick = Promise.withResolvers<void>();
-      const payload = Buffer.from(String(sequence));
-      const { promise, resolve, reject } = Promise.withResolvers<void>();
-      const cancel = () => reject(signal.reason);
-      const pong = (data: Buffer) => {
-        if (data.equals(payload)) resolve();
-      };
-      const timer = setTimeout(() => reject(new Error('Blaze pong timeout')), 10_000);
-      signal.addEventListener('abort', cancel, { once: true });
-      ws.on('pong', pong);
-      try {
-        ws.ping(payload, undefined, error => {
-          if (error) reject(error);
-        });
-        await promise;
-      } finally {
-        ws.off('pong', pong);
-        signal.removeEventListener('abort', cancel);
-        clearTimeout(timer);
-      }
+      await ping(ws, Buffer.from(String(sequence)), signal);
     }
   } finally {
     clearInterval(interval);
@@ -148,41 +151,70 @@ async function heartbeat(ws: WebSocket, signal: AbortSignal) {
   }
 }
 
-// Read one envelope at a time. Even after pause(), ws can emit other frames
-// from the same TCP read. Only the current delivery owns a timeout.
-export async function readPump(ws: WebSocket, context: MessageContext, signal: AbortSignal) {
-  for await (const [frame, binary] of on(ws, 'message', { signal, close: ['close'] })) {
-    signal.throwIfAborted();
-    if (!binary) throw new TypeError('Expected a binary Blaze frame');
-    const envelope = decode(frame);
-    if (context.receive(envelope)) continue;
-    const message = incoming(envelope);
-    if (!message) continue;
-    const blocked = context.readBuffer.send(message, signal, 'Blaze delivery timeout');
-    if (blocked) {
-      ws.pause();
-      try {
-        await blocked;
-      } finally {
-        if (!signal.aborted) ws.resume();
+// A reply may follow deliveries that cannot enter the shared inbox yet.
+// Keep reading a bounded number of frames while the head waits for space.
+// Only the head has a delivery deadline, as in the Go reader.
+const MAX_LOOKAHEAD_MESSAGES = 1024;
+const MAX_LOOKAHEAD_BYTES = 8 * 1024 * 1024;
+
+export async function readPump(ws: WebSocket, context: MessageContext, signal: AbortSignal, fail: (error: unknown) => void) {
+  const backlog = new Map<MessageView, number>();
+  let bytes = 0;
+  let draining: Promise<void> | undefined;
+
+  async function drain(first: Promise<void>) {
+    await first;
+    for (const [message, size] of backlog) {
+      backlog.delete(message);
+      bytes -= size;
+      const blocked = context.inbox.send(message, signal);
+      if (blocked) await blocked;
+    }
+    draining = undefined;
+  }
+
+  try {
+    for await (const [frame, binary] of on(ws, 'message', { signal, close: ['close'] })) {
+      signal.throwIfAborted();
+      if (!binary) throw new TypeError('Expected a binary Blaze frame');
+      const envelope = decode(frame);
+      if (context.receive(envelope)) continue;
+      const message = incoming(envelope);
+      if (!message) continue;
+      if (draining) {
+        const size = Object.values(message).reduce((sum, value) => sum + Buffer.byteLength(value), 0);
+        bytes += size;
+        if (backlog.size >= MAX_LOOKAHEAD_MESSAGES || bytes > MAX_LOOKAHEAD_BYTES) throw new BlazeQueueOverflowError('Blaze delivery backlog exceeded');
+        backlog.set(message, size);
+      } else {
+        const blocked = context.inbox.send(message, signal);
+        if (blocked) draining = drain(blocked).catch(fail);
       }
     }
+  } catch (error) {
+    fail(error);
   }
+  // A peer Close must not overtake frames that preceded it.
+  await draining;
 }
 
 async function dispatch(context: MessageContext, signal: AbortSignal, userId: string, handler: BlazeHandler) {
   let deadline = performance.now() + DISPATCH_SLICE_MS;
   for (;;) {
-    const message = await context.readBuffer.receive(signal);
+    await context.inbox.waitReadable(signal);
+    // Another loop may have won this wakeup. Never yield between taking a
+    // message and starting its callback, even for an already buffered batch.
+    const message = context.inbox.take(signal);
+    if (!message) continue;
     if (message.source === 'ACKNOWLEDGE_MESSAGE_RECEIPT') {
       await handler.onAckReceipt?.(message, signal, userId);
     } else {
       const { message_id } = message;
       await handler.onMessage(message, signal, userId);
-      if (handler.syncAck?.()) await context.request('ACKNOWLEDGE_MESSAGE_RECEIPT', { message_id, status: 'READ' }, signal);
+      if (handler.syncAck?.() === true) await context.request('ACKNOWLEDGE_MESSAGE_RECEIPT', { message_id, status: 'READ' }, signal);
     }
     if (performance.now() >= deadline) {
-      // Replies can be waiting on the socket even when readBuffer is empty.
+      // Replies can be waiting on the socket even when inbox is empty.
       // The first immediate can run in this turn's check phase. The next
       // runs after a poll phase, giving ready socket replies a chance to run.
       await scheduler.yield();
@@ -192,13 +224,16 @@ async function dispatch(context: MessageContext, signal: AbortSignal, userId: st
   }
 }
 
-export async function run(context: MessageContext, loop: AbortController, keys: SessionKeystore, options: BlazeOptions, handler: BlazeHandler) {
-  const { signal } = loop;
-  signal.throwIfAborted();
+export async function run(context: MessageContext, keys: SessionKeystore, options: BlazeOptions, handler: BlazeHandler, parent?: AbortSignal) {
+  parent?.throwIfAborted();
+  if (typeof handler.onMessage !== 'function') throw new TypeError('Blaze requires onMessage');
+  if (handler.syncAck !== undefined && typeof handler.syncAck !== 'function') throw new TypeError('Blaze syncAck must be a method');
+  const loop = new AbortController();
+  const signal = parent ? AbortSignal.any([parent, loop.signal]) : loop.signal;
+  const fail = (error: unknown) => loop.abort(error);
   const handshakeTimeout = options.dialOptions?.handshakeTimeout || 5_000;
   const ws = dial(keys, options);
-  const fail = (error: Error) => loop.abort(error);
-  const reader = readPump(ws, context, signal).catch(fail);
+  const reader = readPump(ws, context, signal, fail);
   const closed = async (code: number, reason: Buffer) => {
     // Close ends the iterator after earlier frames, including a blocked delivery.
     await reader;
@@ -236,8 +271,13 @@ export async function run(context: MessageContext, loop: AbortController, keys: 
     signal.throwIfAborted();
     pumps.push(heartbeat(ws, signal).catch(fail));
     await context.request('LIST_PENDING_MESSAGES', undefined, signal, send);
-    pumps.push(context.writePump(send, signal, () => ws.readyState === WebSocket.OPEN).catch(fail));
+    pumps.push(context.outbox.pump(send, signal, () => ws.readyState === WebSocket.OPEN).catch(fail));
     await dispatch(context, signal, keys.app_id, handler);
+  } catch (error) {
+    parent?.throwIfAborted();
+    // Node APIs such as timers/promises wrap the abort reason in an AbortError.
+    if (signal.aborted && error instanceof Error && error.name === 'AbortError' && error.cause === signal.reason) throw signal.reason;
+    throw error ?? new Error('Blaze handler rejected without an error');
   } finally {
     loop.abort();
     await Promise.all(pumps);

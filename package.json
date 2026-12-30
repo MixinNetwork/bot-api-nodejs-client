@@ -50,7 +50,6 @@
     "build": "rm -rf dist && bunchee",
     "build:umd": "bunchee --runtime browser --format umd --output dist/mixin-node-sdk.umd.js",
     "test": "npm run test:types && vitest run",
-    "test:blaze:go": "bunchee && node test/blaze/reference/run.mjs",
     "test:types": "tsc --project test/tsconfig.json",
     "test:coverage": "vitest run --coverage",
     "test:integration": "MIXIN_INTEGRATION_TESTS=1 vitest run",

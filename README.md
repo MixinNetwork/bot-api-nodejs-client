@@ -70,43 +70,26 @@ const client = MixinApi({ keystore, requestConfig: { userAgent: 'my-app/1.0' } }
 
 Use `SessionKeystore` for signing credentials: `app_id`, `session_private_key`, and an optional `session_id`. Before login, a session may not have been issued, so its JWT `sid` is an empty string, matching the Go client. After OAuth login, use the existing `OAuthKeystore` with `authorization_id` and `scope`. `AppKeystore` and `NetworkUserKeystore` retain their additional PIN and Safe fields.
 
-2. Receive Mixin Messenger messages
-
-Each `loop()` opens one signed WebSocket connection and subscribes to pending messages before sending application requests. Await the returned promise or handle its rejection. The application decides whether to restart after a disconnect. The default User-Agent is `mixin-node-sdk/<version>`.
+2. Receive messages with Blaze
 
 ```js
 const { BlazeClient } = require('@mixin.dev/mixin-node-sdk/blaze');
 const keystore = require('./keystore.json');
 
-const client = BlazeClient(keystore, { userAgent: 'my-bot/1.0' });
-const shutdown = new AbortController();
-process.once('SIGINT', () => shutdown.abort());
-
+const client = BlazeClient(keystore);
 const handler = {
-  syncAck: () => true,
-  async onMessage(msg, signal, userId) {
-    if (msg.category === 'PLAIN_TEXT' && msg.user_id !== userId) {
-      await client.sendPlainText(msg, 'received', { signal });
-    }
+  syncAck() {
+    return true;
   },
-  onAckReceipt(msg) {
-    console.log(msg.message_id, msg.status);
+  onMessage(msg) {
+    console.log(msg.message_id, msg.category);
   },
 };
 
-client.loop(handler, { signal: shutdown.signal }).catch(error => {
-  if (error === shutdown.signal.reason) return;
-  console.error(error);
-  process.exitCode = 1;
-});
+client.loop(handler).catch(console.error);
 ```
 
-- Each loop dispatches messages in order. Receipts go to `onAckReceipt`. All other messages, including transfers and conversation updates, go to `onMessage`. After each successful `onMessage`, Blaze calls the handler's optional `syncAck()`. If it returns `true`, Blaze sends `READ` and waits for confirmation before the next delivery.
-- `client.setDialOptions(options)` configures future handshakes. Call `client.setDialOptions()` to restore defaults.
-- Loops on one client share the inbox, outgoing queue and transactions. Restarting the same client preserves buffered deliveries. A send with an independent signal can wait up to three seconds for a subscribed writer, then up to three seconds for a response. A disconnect alone never resends a request.
-- Pass the handler's `signal` to asynchronous work so the handler can finish when the connection closes. Cancelling a send stops the wait. A message already handed to the socket may still be delivered.
-- Send methods return promises. The SDK retries code 429, 5xx codes or statuses, and codes 7000 and 7001 after three seconds. Each retry keeps the message ID. For redelivery across connections, use an explicit message ID as in [the example](example/blaze.js).
-- **Migration** — `BlazeKeystoreClient` is an alias of `BlazeClient`. Pass a session keystore with `app_id`, `session_id` and `session_private_key`. Move `syncAck: true` from the client options to `syncAck: () => true` on the handler. Replace `stopLoop()` with an `AbortSignal` and `onError` with promise rejection handling. The signal passed to each handler is cancelled when the connection ends. The raw socket, low-level helpers and separate transfer and conversation callbacks have been removed.
+After each successful `onMessage`, Blaze calls `syncAck()`. If it returns `true`, Blaze sends `READ` and waits for confirmation before processing the next message. See the [Blaze guide](src/blaze/README.md) and [example](example/blaze.js) for replies, reconnects and shutdown.
 
 3. OAuth with PKCE
 
