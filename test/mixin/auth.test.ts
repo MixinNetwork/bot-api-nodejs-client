@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppKeystore, Keystore, OAuthKeystore } from '../../src/client/types';
@@ -114,8 +115,8 @@ describe('authentication utilities', () => {
     const seed = base64RawURLDecode(verifier);
 
     expect(seed).toHaveLength(32);
-    expect(challenge).toBe(sha256Hash(seed).toString('base64url'));
-    expect(challenge).not.toBe(sha256Hash(Buffer.from(verifier)).toString('base64url'));
+    expect(challenge).toBe(createHash('sha256').update(seed).digest('base64url'));
+    expect(challenge).not.toBe(createHash('sha256').update(verifier).digest('base64url'));
     expect(getChallenge().verifier).not.toBe(verifier);
   });
 });

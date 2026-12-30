@@ -1,3 +1,4 @@
+import { numberToBytesBE } from '@noble/curves/utils.js';
 import { parse } from 'uuid';
 import BigNumber from 'bignumber.js';
 import type { Aggregated, Input, Output } from '../types';
@@ -140,9 +141,8 @@ export class Encoder {
   }
 
   writeUint64(i: bigint) {
-    const buf = Buffer.alloc(8);
-    buf.writeBigUInt64BE(i);
-    this.write(buf);
+    if (typeof i !== 'bigint') throw new TypeError('uint64 must be a bigint');
+    this.write(Buffer.from(numberToBytesBE(i, 8)));
   }
 
   writeInteger(i: BigNumber) {

@@ -1,6 +1,6 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { numberToBytesLE } from '@noble/curves/utils.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SafeTransactionRecipient, SafeUtxoOutput } from '../../src/client/types';
 import { getMainnetAddressFromSeed } from '../../src/client/utils/address';
 import { base64RawURLDecode } from '../../src/client/utils/base64';
@@ -122,6 +122,20 @@ describe('safe transaction utilities', () => {
       },
     ]);
     expect(transaction.references).toEqual(['dd'.repeat(32)]);
+  });
+
+  it('accepts ghost masks and keys when the browser Buffer polyfill only compares Buffers', () => {
+    const recipient = buildSafeTransactionRecipient([userID], 1, '1');
+    const equals = vi.spyOn(Buffer.prototype, 'equals').mockImplementation(function (this: Buffer, other) {
+      if (!Buffer.isBuffer(other)) throw new TypeError('Argument must be a Buffer');
+      return Buffer.compare(this, other) === 0;
+    });
+    try {
+      const tx = buildSafeTransaction([output('unspent', '1', 0)], [recipient], [validGhost], Buffer.alloc(0));
+      expect(tx.outputs[0]).toMatchObject(validGhost);
+    } finally {
+      equals.mockRestore();
+    }
   });
 
   it('rejects mixed withdrawal and Mixin destinations before selecting or building', () => {

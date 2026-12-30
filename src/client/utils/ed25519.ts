@@ -1,5 +1,5 @@
 import { ed25519, x25519 } from '@noble/curves/ed25519.js';
-import { numberToBytesLE, bytesToNumberLE } from '@noble/curves/utils.js';
+import { numberToBytesLE, bytesToNumberLE, equalBytes } from '@noble/curves/utils.js';
 import { randomBytes } from '@noble/hashes/utils.js';
 import { blake3Hash, sha512Hash } from './uniq';
 import { putUvarInt } from './encoder';
@@ -12,8 +12,8 @@ const toBytes = (data: Buffer | Uint8Array) => new Uint8Array(data);
 const isReduced = (x: Buffer) => {
   if (x.byteLength !== 32) return false;
   for (let i = x.byteLength - 1; i >= 0; i--) {
-    if (x.at(i)! > scMinusOne.at(i)!) return false;
-    if (x.at(i)! < scMinusOne.at(i)!) return true;
+    if (x[i] > scMinusOne[i]) return false;
+    if (x[i] < scMinusOne[i]) return true;
   }
   return true;
 };
@@ -57,7 +57,7 @@ export const checkPublicKey = (pub: Buffer | Uint8Array): boolean => {
     const bytes = toBytes(pub);
     const point = ed25519.Point.fromBytes(bytes);
     if (point.is0() || !point.isTorsionFree()) return false;
-    return Buffer.from(point.toBytes()).equals(bytes);
+    return equalBytes(point.toBytes(), bytes);
   } catch {
     return false;
   }

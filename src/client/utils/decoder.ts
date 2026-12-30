@@ -1,3 +1,4 @@
+import { bytesToNumberBE } from '@noble/curves/utils.js';
 import { stringify } from 'uuid';
 import BigNumber from 'bignumber.js';
 import type { Aggregated, Input, Output } from '../types';
@@ -14,9 +15,7 @@ const AggregatedSignatureSparseMask = 0x01;
 export const bytesToInterger = (b: Buffer) => {
   let x = 0;
   for (let i = 0; i < b.byteLength; i++) {
-    const byte = b.at(i);
-    x *= 0x100;
-    if (byte) x += byte;
+    x = x * 0x100 + b[i];
     if (!Number.isSafeInteger(x)) throw new RangeError('integer exceeds Number.MAX_SAFE_INTEGER; use Decoder.readBigInteger() for large values');
   }
   return x;
@@ -52,7 +51,7 @@ export class Decoder {
 
   readByte() {
     this.ensureAvailable(1);
-    const value = this.buf.readUint8();
+    const value = this.buf[0];
     this.read(1);
     return value;
   }
@@ -91,10 +90,7 @@ export class Decoder {
   }
 
   readUInt64() {
-    this.ensureAvailable(8);
-    const value = this.buf.readBigUInt64BE();
-    this.read(8);
-    return value;
+    return bytesToNumberBE(this.readSubarray(8));
   }
 
   readUUID() {
@@ -165,9 +161,8 @@ export class Decoder {
   }
 
   decodeOutput() {
-    const t = this.readSubarray(2);
-    if (t.at(0) !== 0) throw new Error(`invalid output type ${t.at(0)}`);
-    const type = t.at(1);
+    const [prefix, type] = this.readSubarray(2);
+    if (prefix !== 0) throw new Error(`invalid output type ${prefix}`);
     const amount = this.readBigInteger();
 
     const lenKey = this.readInt();

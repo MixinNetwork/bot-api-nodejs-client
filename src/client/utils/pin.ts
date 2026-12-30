@@ -1,4 +1,5 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
+import { numberToBytesLE } from '@noble/curves/utils.js';
 import { cbc } from '@noble/ciphers/aes.js';
 import type { Keystore, AppKeystore, NetworkUserKeystore } from '../types/keystore';
 import { base64RawURLDecode, base64RawURLEncode } from './base64';
@@ -29,9 +30,7 @@ const uint64LEBuffer = (value: bigint | number): Buffer => {
   if (big < 0n || big > 0xffffffffffffffffn) {
     throw new Error('uint64 value out of range');
   }
-  const buf = Buffer.alloc(8);
-  buf.writeBigUInt64LE(big, 0);
-  return buf;
+  return Buffer.from(numberToBytesLE(big, 8));
 };
 
 export const getNanoTime = (): bigint => {

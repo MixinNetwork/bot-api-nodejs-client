@@ -59,9 +59,7 @@ export const parseMixAddressBuffer = (payload: Buffer | Uint8Array): MixAddress 
     return undefined;
   }
 
-  const version = payload.at(0);
-  const threshold = payload.at(1);
-  const total = payload.at(2);
+  const [version, threshold, total] = payload;
   if (version !== MixAddressVersion) return undefined;
   if (!threshold || !total || total > MaxMembers) return undefined;
 

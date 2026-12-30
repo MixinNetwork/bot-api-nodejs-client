@@ -445,6 +445,20 @@ describe('transaction codec', () => {
     expect(() => bigNumberToBytes(BigNumber(overflowDecimal))).toThrow('maximum encoded size');
   });
 
+  it('preserves the full uint64 range and rejects overflow and truncated input', () => {
+    const enc = new Encoder(undefined);
+    enc.writeUint64(0n);
+    enc.writeUint64(0xffffffffffffffffn);
+    expect(() => enc.writeUint64(-1n)).toThrow(RangeError);
+    expect(() => enc.writeUint64(1n << 64n)).toThrow(RangeError);
+    expect(enc.hex()).toBe('0000000000000000ffffffffffffffff');
+
+    const dec = new Decoder(enc.buffer());
+    expect(dec.readUInt64()).toBe(0n);
+    expect(dec.readUInt64()).toBe(0xffffffffffffffffn);
+    expect(() => new Decoder(Buffer.alloc(7)).readUInt64()).toThrow('unexpected end of buffer');
+  });
+
   it('matches Go mixin/common fixed-width integer and amount wire vectors', () => {
     const enc = new Encoder(Buffer.alloc(0));
     enc.writeUint16(12);

@@ -16,7 +16,7 @@ export const base64RawURLEncode = (raw: Buffer | Uint8Array | string): string =>
   if (buf.length === 0) {
     return '';
   }
-  return buf.toString('base64').replaceAll('=', '').replaceAll('+', '-').replaceAll('/', '_');
+  return buf.toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 };
 
 export const base64RawURLDecode = (raw: string | Buffer): Buffer => {
@@ -24,6 +24,6 @@ export const base64RawURLDecode = (raw: string | Buffer): Buffer => {
   if (!/^[A-Za-z0-9_-]*$/.test(str) || str.length % 4 === 1) {
     throw new Error('invalid raw url base64');
   }
-  const data = str.replaceAll('-', '+').replaceAll('_', '/');
+  const data = str.replace(/-/g, '+').replace(/_/g, '/');
   return Buffer.from(data, 'base64');
 };

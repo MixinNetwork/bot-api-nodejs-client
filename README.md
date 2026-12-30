@@ -121,11 +121,11 @@ async function exchangeCode(app_id, code, verifier) {
 
 For a server-side exchange using a client secret, replace `code_verifier` with `client_secret` in `getToken` and keep the secret on the server.
 
-## Use the sdk in web browser
+## Using the SDK in browsers and WebViews
 
-This SDK uses node `Buffer`, which is not available in web browser. You can use polyfills to make it work.
+Provide a global `Buffer` polyfill before importing the SDK. The runtime must support `BigInt` and `crypto.getRandomValues()`. The separate `@mixin.dev/mixin-node-sdk/blaze` entry requires Node.js because it uses `ws` to set custom WebSocket handshake headers.
 
-For example, you can use `vite-plugin-node-polyfills` for vite.
+For example, Vite projects can use `vite-plugin-node-polyfills`.
 
 ```js
 // vite.config.js

@@ -119,6 +119,12 @@ async function exchangeCode(app_id, code, verifier) {
 
 如果服务端使用客户端密钥交换授权码，请在 `getToken` 中用 `client_secret` 替换 `code_verifier`，并将密钥仅保存在服务端。
 
+## 在浏览器和 WebView 中使用 SDK
+
+导入 SDK 前，需通过 polyfill 提供全局 `Buffer`。运行环境还需支持 `BigInt` 和 `crypto.getRandomValues()`。Vite 项目可参考[配置示例](./README.md#using-the-sdk-in-browsers-and-webviews)。
+
+独立入口 `@mixin.dev/mixin-node-sdk/blaze` 使用 `ws` 设置 WebSocket 握手请求头，需在 Node.js 中运行。
+
 ## 贡献
 
 可接受 PRs.

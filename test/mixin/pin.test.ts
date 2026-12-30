@@ -1,3 +1,4 @@
+import { Buffer as NodeBuffer } from 'node:buffer';
 import { cbc } from '@noble/ciphers/aes.js';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { numberToBytesLE } from '@noble/curves/utils.js';
@@ -31,7 +32,7 @@ const decryptPin = (pinBase64: string, ks: AppKeystore | NetworkUserKeystore) =>
   const iv = raw.subarray(0, 16);
   const ciphertext = raw.subarray(16);
   const sharedKey = sharedEd25519Key(ks);
-  const plain = Buffer.from(cbc(sharedKey, iv).decrypt(ciphertext));
+  const plain = NodeBuffer.from(cbc(sharedKey, iv).decrypt(ciphertext));
   const pinBytes = plain.subarray(0, plain.byteLength - 16);
   const time = plain.readBigUInt64LE(plain.byteLength - 16);
   const iterator = plain.readBigUInt64LE(plain.byteLength - 8);
@@ -121,7 +122,7 @@ describe('PIN & TIP utilities and clients', () => {
     const migrated = getTipPinUpdateMsg(pub, 1);
     expect(migrated).toHaveLength(40);
     expect(migrated.subarray(0, 32)).toEqual(pub);
-    expect(migrated.readBigUInt64BE(32)).toBe(1n);
+    expect(NodeBuffer.from(migrated).readBigUInt64BE(32)).toBe(1n);
   });
 
   // Ported from bot-api-go-client/pin_unit_test.go (TestTIPSigningWithSeedAndCanonicalSpendKeys)
@@ -209,9 +210,9 @@ describe('PIN & TIP utilities and clients', () => {
     expect(encrypted).toHaveLength(112);
 
     const shared = serverSharedKey(ks.session_private_key, serverSeed);
-    const plain = Buffer.from(cbc(shared, encrypted.subarray(0, 16), { disablePadding: true }).decrypt(encrypted.subarray(16)));
+    const plain = NodeBuffer.from(cbc(shared, encrypted.subarray(0, 16), { disablePadding: true }).decrypt(encrypted.subarray(16)));
     expect(plain).toHaveLength(96);
-    expect(plain.subarray(80)).toEqual(Buffer.alloc(16, 16));
+    expect(plain.subarray(80)).toEqual(NodeBuffer.alloc(16, 16));
     expect(plain.readBigUInt64LE(72)).toBe(timestamp);
     expect(ed25519.verify(plain.subarray(0, 64), getVerifyPinTipBody(timestamp), spendPub)).toBe(true);
   });

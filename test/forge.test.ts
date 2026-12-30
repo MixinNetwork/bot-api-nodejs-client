@@ -1,3 +1,4 @@
+import { Buffer as NodeBuffer } from 'node:buffer';
 import { pki, util, cipher, md } from 'node-forge';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { cbc } from '@noble/ciphers/aes.js';
@@ -49,9 +50,9 @@ describe('forge', () => {
 
   it('cipher', async () => {
     const _pin = Buffer.from(app_pin, 'hex');
-    const iterator = Buffer.alloc(8);
+    const iterator = NodeBuffer.alloc(8);
     iterator.writeBigUInt64LE(getNanoTime(), 0);
-    const time = Buffer.alloc(8);
+    const time = NodeBuffer.alloc(8);
     time.writeBigUInt64LE(BigInt(Math.floor(Date.now() / 1000)), 0);
     const buffer = Buffer.concat([_pin, time, iterator]);
 

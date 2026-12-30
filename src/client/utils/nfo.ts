@@ -69,7 +69,7 @@ export const decodeNfoMemo = (hexMemo: string) => {
   if (memo.byteLength < 4) throw Error(`Invalid NFO memo length: ${memo.byteLength}`);
   const prefix = memo.subarray(0, 3).toString();
   if (prefix !== Prefix) throw Error(`Invalid NFO memo prefix: ${prefix}`);
-  const version = memo.readUint8(3);
+  const version = memo[3];
   if (version !== Version) throw Error(`Invalid NFO memo version: ${version}`);
 
   const nm: NFOMemo = {
