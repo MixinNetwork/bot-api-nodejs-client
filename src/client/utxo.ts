@@ -15,8 +15,9 @@ import type {
 import { blake3Hash, deriveGhostPublicKey, getPublicFromMainnetAddress, getTotalBalanceFromOutputs, hashMembers, integerToBytes, uniqueObjectID } from './utils';
 import { buildClient } from './utils/client';
 import { edwards25519 as ed, newKeyFromSeed } from './utils/ed25519';
-import { uuidOrHashParam } from './utils/path';
+import { uuidOrHashParam, uuidParam } from './utils/path';
 import { isValidRecipientThreshold, validateRecipientDestinations } from './utils/recipient';
+import { validateSubmission } from './utils/submission';
 
 export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
   outputs: (params: OutputsRequest): Promise<UtxoOutput[]> =>
@@ -93,8 +94,17 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
   verifyTransaction: (params: TransactionRequest[]): Promise<SequencerTransactionRequest[]> =>
     axiosInstance.post<unknown, SequencerTransactionRequest[]>('/safe/transaction/requests', params),
 
-  sendTransactions: (params: TransactionRequest[]): Promise<SequencerTransactionRequest[]> =>
-    axiosInstance.post<unknown, SequencerTransactionRequest[]>('/safe/transactions', params),
+  sendTransactions: async (params: TransactionRequest[]): Promise<SequencerTransactionRequest[]> => {
+    const pending = new Map<string, string>();
+    const batch = params.map(request => {
+      if (typeof request.request_id !== 'string' || !request.request_id) throw new Error('invalid submission request ID');
+      if (pending.has(request.request_id)) throw new Error(`duplicate submission request ID ${request.request_id}`);
+      pending.set(request.request_id, request.raw);
+      return { ...request };
+    });
+    const results = await axiosInstance.post<unknown, SequencerTransactionRequest[]>('/safe/transactions', batch);
+    return validateSubmission(pending, results);
+  },
 
   /**
    * Get one-time information to transfer assets to single user or multisigs group, not required for Mixin Kernel Address
@@ -140,7 +150,7 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
       } else {
         const hint = uniqueObjectID(traceHash.toString('hex'), seedHash.toString('hex'));
         uuidRequests.push({
-          receivers: [...ma.uuidMembers].sort(),
+          receivers: ma.uuidMembers.map(member => uuidParam(member, 'receiver').toLowerCase()).sort(),
           index: i,
           hint,
         });

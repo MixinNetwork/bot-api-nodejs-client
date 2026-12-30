@@ -2,6 +2,7 @@ import { v4 } from 'uuid';
 import type { GhostKey, InscriptionOperation, SafeOutputsRequest, SafeTransactionRecipient, SafeUtxoOutput, SequencerTransactionRequest, TransactionRequest } from '../types';
 import { hashParam } from './path';
 import { buildSafeTransaction, buildSafeTransactionRecipient, encodeSafeTransaction, signSafeTransaction } from './safe';
+import { validateSubmission } from './submission';
 
 export const InscriptionModeInstant = 1;
 export const InscriptionModeDone = 2;
@@ -169,14 +170,5 @@ export const transferInscription = async (utxo: InscriptionUtxoClient, params: T
 
   const signedRaw = signSafeTransaction(tx, verified[0].views, params.spendPrivateKey, params.signerIndex ?? 0, params.isSpendPrivateSum);
   const sent = await utxo.sendTransactions([{ raw: signedRaw, request_id }]);
-  if (!Array.isArray(sent) || sent.length !== 1 || !sent[0]) {
-    throw new Error('invalid transaction submission response');
-  }
-  if (sent[0].request_id !== request_id) {
-    throw new Error(`unexpected submission request ID ${sent[0].request_id}`);
-  }
-  if (sent[0].raw_transaction !== signedRaw) {
-    throw new Error(`sequencer returned a different raw transaction for ${request_id}`);
-  }
-  return sent;
+  return validateSubmission(new Map([[request_id, signedRaw]]), sent);
 };

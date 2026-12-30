@@ -94,6 +94,81 @@ describe('UTXO client', () => {
     await expect(client.safeAssetBalance({ asset: 'asset-id', offset: -1 })).rejects.toThrow('invalid offset');
   });
 
+  describe('sendTransactions', () => {
+    const principal = { request_id: firstID, raw_transaction: 'aa' };
+    const fee = { request_id: secondID, raw_transaction: 'bb' };
+    const batch = [
+      { request_id: firstID, raw: 'aa' },
+      { request_id: secondID, raw: 'bb' },
+    ];
+
+    it('matches signed transactions by request ID and preserves the response order', async () => {
+      const post = vi.fn().mockResolvedValue([fee, principal]);
+      const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
+
+      await expect(client.sendTransactions(batch)).resolves.toEqual([fee, principal]);
+      expect(post).toHaveBeenCalledWith('/safe/transactions', batch);
+    });
+
+    it.each([
+      [null, 'invalid transaction submission response'],
+      [[], 'invalid transaction submission response'],
+      [[principal], 'invalid transaction submission response'],
+      [[principal, fee, fee], 'invalid transaction submission response'],
+      [[principal, null], 'invalid transaction submission response'],
+      [[principal, principal], 'unexpected submission request ID'],
+      [[principal, { ...fee, request_id: 'other' }], 'unexpected submission request ID'],
+      [[principal, { request_id: secondID }], 'different raw transaction'],
+      [[principal, { ...fee, raw_transaction: 'cc' }], 'different raw transaction'],
+    ] as const)('rejects inconsistent submission results %j', async (response, message) => {
+      const post = vi.fn().mockResolvedValue(response);
+      const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
+
+      await expect(client.sendTransactions(batch)).rejects.toThrow(message);
+      expect(post).toHaveBeenCalledOnce();
+    });
+
+    it('checks the original signed bytes even if the caller reuses the request', async () => {
+      const post = vi.fn().mockResolvedValue([principal]);
+      const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
+      const request = { ...batch[0] };
+      const sent = client.sendTransactions([request]);
+      request.raw = 'cc';
+      await expect(sent).resolves.toEqual([principal]);
+      expect(post).toHaveBeenCalledWith('/safe/transactions', [batch[0]]);
+    });
+
+    it('rejects empty and duplicate request IDs before submitting a batch', async () => {
+      const post = vi.fn();
+      const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
+
+      await expect(client.sendTransactions([{ request_id: '', raw: 'aa' }])).rejects.toThrow('invalid submission request ID');
+      await expect(client.sendTransactions([batch[0], batch[0]])).rejects.toThrow('duplicate submission request ID');
+      expect(post).not.toHaveBeenCalled();
+    });
+  });
+
+  it('normalizes UUIDs before sorting ghost key receivers without changing the original members', async () => {
+    const post = vi.fn().mockResolvedValue([{ mask: '11'.repeat(32), keys: ['22'.repeat(32), '33'.repeat(32)] }]);
+    const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
+    const otherID = 'babbc527-8ad6-4218-b2d1-de46cae447c3';
+    const members = [firstID.toUpperCase(), otherID];
+    const recipient = { amount: '1', mixAddress: { version: 2, threshold: 2, uuidMembers: members, xinMembers: [] } };
+
+    await client.ghostKey([recipient], 'trace-id', '');
+    expect(post.mock.calls[0][1][0].receivers).toEqual([otherID, firstID]);
+    expect(members).toEqual([firstID.toUpperCase(), otherID]);
+  });
+
+  it('rejects invalid receiver UUIDs before requesting ghost keys', async () => {
+    const post = vi.fn();
+    const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
+    const recipient = { amount: '1', mixAddress: { version: 2, threshold: 1, uuidMembers: ['invalid'], xinMembers: [] } };
+
+    await expect(client.ghostKey([recipient], 'trace-id', '')).rejects.toThrow('invalid receiver id');
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it('requests UUID ghost keys with Go-compatible ordered hint without mutating recipients', async () => {
     const ghost = { mask: '11'.repeat(32), keys: ['22'.repeat(32)] };
     const post = vi.fn().mockResolvedValue([ghost]);
