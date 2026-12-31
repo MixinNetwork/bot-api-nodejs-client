@@ -34,6 +34,15 @@ describe('UTXO client', () => {
     });
   });
 
+  it('fetches a single safe output by ID', async () => {
+    const output = { output_id: firstID, amount: '0.1', state: 'unspent' };
+    const get = vi.fn().mockResolvedValue(output);
+    const client = UtxoKeystoreClient({ get } as unknown as AxiosInstance);
+
+    await expect(client.fetchSafeOutput(firstID)).resolves.toEqual(output);
+    expect(get).toHaveBeenCalledWith(`/safe/outputs/${firstID}`);
+  });
+
   it('paginates, deduplicates, omits empty members, and formats dust balances in safeAssetBalance', async () => {
     const singlePageOutputs = [
       { output_id: 'out-1', amount: '0.1', sequence: 1 },

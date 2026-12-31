@@ -86,6 +86,8 @@ export const UtxoKeystoreClient = (axiosInstance: AxiosInstance) => ({
     return getTotalBalanceFromOutputs(uniqueOutputs).toFixed();
   },
 
+  fetchSafeOutput: async (id: string): Promise<SafeUtxoOutput> => axiosInstance.get<unknown, SafeUtxoOutput>(`/safe/outputs/${uuidParam(id, 'output')}`),
+
   fetchSafeOutputs: (params: OutputFetchRequest): Promise<SafeUtxoOutput[]> => axiosInstance.post<unknown, SafeUtxoOutput[]>('/safe/outputs/fetch', params),
 
   fetchTransaction: async (transactionId: string): Promise<SequencerTransactionRequest> =>

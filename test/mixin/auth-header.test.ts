@@ -10,6 +10,7 @@ type Client = ReturnType<typeof MixinApi>;
 
 const chainID = '43d61dcd-e413-450d-80b8-101d5e903357';
 const snapshotID = '67a87828-18f5-46a1-b6cc-c72a97a77c43';
+const outputID = 'd1e9ec7e-199d-4578-91a0-a69d9a7ba048';
 
 const createClient = () => {
   const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => ({ config, data: { data: [] }, headers: {}, status: 200, statusText: 'OK' }));
@@ -30,6 +31,7 @@ describe('Authorization header on API client requests', () => {
       uri: `/safe/snapshots?asset=${chainID}&limit=10`,
     },
     { name: 'safe.fetchSafeSnapshot', call: (c: Client) => c.safe.fetchSafeSnapshot(snapshotID), uri: `/safe/snapshots/${snapshotID}` },
+    { name: 'utxo.fetchSafeOutput', call: (c: Client) => c.utxo.fetchSafeOutput(outputID), uri: `/safe/outputs/${outputID}` },
   ])('$name sends a signed Bearer token for GET $uri', async ({ call, uri }) => {
     const { client, adapter } = createClient();
 

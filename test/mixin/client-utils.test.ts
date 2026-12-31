@@ -265,6 +265,7 @@ describe('client builders', () => {
     await expect(client.multisig.signSafeMultisigs(invalidID, '')).rejects.toThrow('invalid request id');
     await expect(client.multisig.unlockSafeMultisigs(invalidID)).rejects.toThrow('invalid request id');
     await expect(client.multisig.fetchSafeMultisigs(`${'ab'.repeat(32)}?`)).rejects.toThrow('invalid request id');
+    await expect(client.utxo.fetchSafeOutput(invalidID)).rejects.toThrow('invalid output id');
     await expect(client.utxo.fetchTransaction(`${'ab'.repeat(32)}/extra`)).rejects.toThrow('invalid transaction id');
     await expect(client.safe.fetchAsset(`${'ab'.repeat(31)}`)).rejects.toThrow('invalid asset id');
     await expect(client.safe.fetchFee(`${'ab'.repeat(32)}#`, 'dest')).rejects.toThrow('invalid asset id');
