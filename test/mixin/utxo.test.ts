@@ -1,6 +1,6 @@
 import type { AxiosInstance } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
-import type { SafeTransactionRecipient, SafeUtxoOutput } from '../../src/client/types';
+import type { GhostKey, SafeTransactionRecipient, SafeUtxoOutput } from '../../src/client/types';
 import { UtxoKeystoreClient } from '../../src/client/utxo';
 import { integerToBytes } from '../../src/client/utils/encoder';
 import { blake3Hash, hashMembers, uniqueConversationID, uniqueObjectID } from '../../src/client/utils/uniq';
@@ -155,6 +155,23 @@ describe('UTXO client', () => {
       await expect(client.sendTransactions([batch[0], batch[0]])).rejects.toThrow('duplicate submission request ID');
       expect(post).not.toHaveBeenCalled();
     });
+  });
+
+  it('posts prepared ghost key requests unchanged and returns the response without checking its length', async () => {
+    const response: GhostKey[] = [];
+    const post = vi.fn().mockResolvedValue(response);
+    const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
+
+    await expect(client.requestGhostKeys([{ receivers: [firstID.toUpperCase(), secondID], index: 3, hint: 'hint' }])).resolves.toBe(response);
+    expect(post).toHaveBeenCalledWith('/safe/keys', [{ receivers: [firstID.toUpperCase(), secondID], index: 3, hint: 'hint' }]);
+  });
+
+  it('posts empty ghost key requests', async () => {
+    const post = vi.fn().mockResolvedValue([]);
+    const client = UtxoKeystoreClient({ post } as unknown as AxiosInstance);
+
+    await client.requestGhostKeys([]);
+    expect(post).toHaveBeenCalledWith('/safe/keys', []);
   });
 
   it('normalizes UUIDs before sorting ghost key receivers without changing the original members', async () => {
